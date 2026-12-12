@@ -62,12 +62,17 @@ Para ligar, acrescente em `%USERPROFILE%\.claude\settings.json` (troque os camin
 
 ```json
 "hooks": {
-  "Stop": [{ "hooks": [{ "type": "command", "shell": "bash", "timeout": 15,
-    "command": "\"C:/caminho/Python313/python.exe\" \"C:/caminho/headphone-bluetooth-control/gancho_claude.py\"" }] }],
-  "Notification": [{ "hooks": [{ "type": "command", "shell": "bash", "timeout": 15,
-    "command": "\"C:/caminho/Python313/python.exe\" \"C:/caminho/headphone-bluetooth-control/gancho_claude.py\"" }] }]
+  "Stop": [{ "hooks": [{ "type": "command", "timeout": 15,
+    "command": "C:/caminho/Python313/python.exe",
+    "args": ["C:/caminho/headphone-bluetooth-control/gancho_claude.py"] }] }],
+  "Notification": [{ "hooks": [{ "type": "command", "timeout": 15,
+    "command": "C:/caminho/Python313/python.exe",
+    "args": ["C:/caminho/headphone-bluetooth-control/gancho_claude.py"] }] }]
 }
 ```
+
+Use `command` + `args` (o programa é chamado direto). No app do Claude para Windows, a forma com uma linha só de
+comando exige o Git Bash e falha com "requires bash but Git Bash was not found".
 
 `logs/gancho.log` mostra cada aviso recebido (só os nomes dos campos, nunca o texto).
 
