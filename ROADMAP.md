@@ -48,7 +48,7 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - regras por programa em foco: o mesmo botão faz play/pausa no YouTube e "falar" no assistente de IA.
 - [~] **5. Ouvir a resposta sem olhar a tela**:
   - [x] Claude Code: ganchos `Stop` / `Notification` → `gancho_claude.py` → narrador (`fala.py`) fala no fone,
-    com o nome do projeto, sinal sonoro suave, fila, "parar" (toque no play) e "repetir";
+    com o nome do projeto, sinal sonoro suave, fila, "parar" (toque no play) e "repetir". *Confirmado no fone.*
   - [ ] Codex: o `notify` já é usado pelo próprio app do Codex (só aceita um programa). O script já entende o
     formato do Codex; falta um "repassador" que chame os dois;
   - outros apps: ler o texto pela API de acessibilidade;
