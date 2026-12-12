@@ -46,10 +46,11 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
     que transcreve melhor que o Windows;
   - toque no play de novo → para o ditado e envia → sinal sonoro;
   - regras por programa em foco: o mesmo botão faz play/pausa no YouTube e "falar" no assistente de IA.
-- [ ] **5. Ouvir a resposta sem olhar a tela**:
-  - Claude Code: gancho `Stop` / `Notification` avisa o app quando terminou (com o projeto de origem);
-    o app lê a última resposta e fala no fone;
-  - Codex: configuração `notify`, que roda um programa ao fim de cada resposta;
+- [~] **5. Ouvir a resposta sem olhar a tela**:
+  - [x] Claude Code: ganchos `Stop` / `Notification` → `gancho_claude.py` → narrador (`fala.py`) fala no fone,
+    com o nome do projeto, sinal sonoro suave, fila, "parar" (toque no play) e "repetir";
+  - [ ] Codex: o `notify` já é usado pelo próprio app do Codex (só aceita um programa). O script já entende o
+    formato do Codex; falta um "repassador" que chame os dois;
   - outros apps: ler o texto pela API de acessibilidade;
   - escolha de voz: Windows (offline), vozes neurais online ou modelo local.
 - [ ] **6. Em segundo plano**: ícone perto do relógio, iniciar com o Windows.

@@ -23,6 +23,7 @@ from core import DEFAULT_BODY, DEFAULT_MAPPING, Gesture, GestureEngine, RuleSet,
 from win_input import (MEDIA_KEYS, NAME_TO_VK, USAGES_WITH_VK, VOLUME_KEYS, InputEvent, Voice, VolumeMonitor,
                        foreground_app, send_hotkey, tap_key, usage_to_key)
 from input_service import InputServiceClient
+import fala
 
 ECHO_MS = 150        # notificações repetidas do mesmo comando chegam dentro desse intervalo
 HOOK_MISS_MS = 150   # se o Raw Input viu a tecla e o gancho não, nesse intervalo, o gancho foi "pulado"
@@ -399,7 +400,12 @@ class App(tk.Tk):
     def on_gesture(self, g: Gesture) -> None:
         device = self.gesture_device(g)
         rule = self.rules.find(g.name, device)
-        done, pass_through = self.run_actions(rule, g, device)
+        if g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
+            # Enquanto o app lê uma resposta, um toque no play só faz calar a leitura.
+            fala.parar()
+            rule, done, pass_through = None, "parou a leitura da resposta", False
+        else:
+            done, pass_through = self.run_actions(rule, g, device)
         captured = self.is_captured(g.key)
         if captured and pass_through:
             self.replay(g)
@@ -447,11 +453,29 @@ class App(tk.Tk):
                 elif kind == "post":
                     self.post(arg, g, device)
                     done.append("post " + arg.split("|")[0].strip())
+                elif kind == "fala":
+                    done.append(self.comando_fala(arg.strip().lower()))
                 else:
                     done.append(f"ação desconhecida: {kind}")
             except Exception as ex:  # noqa: BLE001
                 done.append(f"{kind} ERRO: {ex}")
         return ", ".join(done), pass_through
+
+    def comando_fala(self, arg: str) -> str:
+        """Ações 'fala: parar | repetir | ligar | curta | desligar'."""
+        if arg == "parar":
+            fala.parar()
+            return "parou a leitura"
+        if arg == "repetir":
+            return "repetindo a última resposta" if fala.repetir() else "nada para repetir"
+        modos = {"ligar": "completa", "completa": "completa", "curta": "curta", "desligar": "desligada"}
+        if arg in modos:
+            fala.definir_modo(modos[arg])
+            avisos = {"completa": "Leitura das respostas ligada.", "curta": "Vou só avisar quando terminar.",
+                      "desligada": "Leitura das respostas desligada."}
+            self.voice.say(avisos[modos[arg]])
+            return f"leitura: {modos[arg]}"
+        return f"fala: opção desconhecida '{arg}'"
 
     def replay(self, g: Gesture) -> None:
         vk = NAME_TO_VK.get(g.key)

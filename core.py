@@ -211,6 +211,9 @@ DEFAULT_MAPPING = """\
 #     hotkey: win+h        envia um atalho (ctrl, shift, alt, win, a-z, 0-9, f1-f24, space, enter...)
 #     post: URL | {json}   HTTP POST (webhook p/ agente de IA). Variáveis: {gesture} {key} {taps} {device} {time}
 #                          sem json, envia {"gesture":...,"device":...} automaticamente
+#     fala: parar          cala a leitura de uma resposta da IA (um toque no play também cala)
+#     fala: repetir        lê de novo a última resposta
+#     fala: ligar | curta | desligar   lê a resposta toda / só avisa que terminou / fica em silêncio
 #
 #  Sem regra para o gesto: no modo captura o comando é repassado ao player (igual a 'pass').
 # ----------------------------------------------------------------------------
@@ -228,4 +231,5 @@ PREV.x1         = pass && say: anterior
 # PLAY_PAUSE.x2   = post: http://localhost:8787/gesto      # avisa um agente local
 # [A9 Pro] NEXT.x1 = say: A9 pediu a próxima
 # VOLABS_UP.x2    = say: volume duas vezes
+# NEXT.hold       = fala: repetir                         # ouve de novo a última resposta da IA
 """

@@ -1,6 +1,7 @@
 # Dados pessoais gerados pelo app (caminhos do PC, nomes dos fones, regras pessoais)
 logs/
 mapeamento.txt
+.fala/
 
 # Python
 __pycache__/

@@ -40,9 +40,36 @@ python -m unittest -v test_core
 | `win_input.py` | **Adaptador Windows**: gancho de teclado, Raw Input, volume, teclas, voz, programa em foco. |
 | `input_service.py` | **Serviço de escuta** em processo separado. Com o Tkinter no mesmo processo, o Windows não chama o gancho de teclado. |
 | `app.py` | Interface (Tkinter), ações, log e perfil. |
+| `respostas.py` | Transforma a resposta da IA em texto para ouvir (tira código, links, tabelas). Portátil. |
+| `fala.py` | **Narrador**: fila de mensagens faladas no fone, com parar/repetir/modos. |
+| `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
+| `gancho_claude.py` | Chamado pelo Claude Code quando uma resposta termina ou ele precisa de você. |
 | `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
 | `logs/` | Log CSV de cada sessão e perfis exportados. |
 | `csharp-legado/` | Primeira versão em C#. O Smart App Control bloqueia o .exe sem assinatura. |
+
+## Ouvir as respostas da IA no fone
+
+Quando o Claude Code termina uma resposta, você ouve um sinal suave, o nome do projeto e a resposta (sem
+código, links e tabelas; respostas longas param em ~1500 letras). Quando ele pede permissão, toca outro sinal
+e avisa qual projeto está esperando. Não precisa de foco na janela nem do app aberto.
+
+- **Calar:** um toque no play do fone enquanto ele fala (com o app aberto e "Capturar mídia" marcado).
+- **Repetir, ligar, só avisar, desligar:** ações `fala: repetir`, `fala: ligar`, `fala: curta`, `fala: desligar`
+  no `mapeamento.txt`.
+
+Para ligar, acrescente em `%USERPROFILE%\.claude\settings.json` (troque os caminhos pelos seus):
+
+```json
+"hooks": {
+  "Stop": [{ "hooks": [{ "type": "command", "shell": "bash", "timeout": 15,
+    "command": "\"C:/caminho/Python313/python.exe\" \"C:/caminho/headphone-bluetooth-control/gancho_claude.py\"" }] }],
+  "Notification": [{ "hooks": [{ "type": "command", "shell": "bash", "timeout": 15,
+    "command": "\"C:/caminho/Python313/python.exe\" \"C:/caminho/headphone-bluetooth-control/gancho_claude.py\"" }] }]
+}
+```
+
+`logs/gancho.log` mostra cada aviso recebido (só os nomes dos campos, nunca o texto).
 
 ## Como descobrir o que o seu fone faz
 
