@@ -23,11 +23,46 @@ PASTA = os.path.join(AQUI, ".fala")
 ARQ_PARAR = os.path.join(PASTA, "parar")
 ARQ_ULTIMA = os.path.join(PASTA, "ultima.json")
 ARQ_MODO = os.path.join(PASTA, "modo.txt")
+ARQ_CONFIG = os.path.join(PASTA, "config.json")
 MUTEX = "Local\\HeadphoneBluetoothControl.Narrador"
-VELOCIDADE = 1          # -10 (devagar) .. 10 (rápido)
 MODOS = ("completa", "curta", "desligada")
+CONFIG_PADRAO = {"voz": "windows:Maria", "velocidade": 1.0}
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+
+
+# --------------------------------------------------------------------------- voz e velocidade
+
+def config() -> dict:
+    try:
+        with open(ARQ_CONFIG, encoding="utf-8") as f:
+            return {**CONFIG_PADRAO, **json.load(f)}
+    except (OSError, ValueError):
+        return dict(CONFIG_PADRAO)
+
+
+def salvar_config(**mudancas) -> dict:
+    c = {**config(), **mudancas}
+    os.makedirs(PASTA, exist_ok=True)
+    with open(ARQ_CONFIG, "w", encoding="utf-8") as f:
+        json.dump(c, f, ensure_ascii=False, indent=2)
+    return c
+
+
+def ajustar_velocidade(passo: float) -> float:
+    import vozes
+    v = round(min(vozes.VELOCIDADE_MAX, max(vozes.VELOCIDADE_MIN, config()["velocidade"] + passo)), 2)
+    salvar_config(velocidade=v)
+    return v
+
+
+def proxima_voz() -> str:
+    import vozes
+    ids = [vid for vid, _, _ in vozes.CATALOGO]
+    atual = config()["voz"]
+    nova = ids[(ids.index(atual) + 1) % len(ids)] if atual in ids else ids[0]
+    salvar_config(voz=nova)
+    return nova
 
 
 # --------------------------------------------------------------------------- uso pelos outros programas
@@ -110,6 +145,12 @@ def falar(msg: dict) -> bool:
     return True
 
 
+def anunciar(texto: str) -> None:
+    """Fala um aviso curto do próprio app, sem sinal sonoro, mesmo com a leitura desligada."""
+    enfileirar({"tipo": "info", "texto": texto})
+    iniciar_narrador()
+
+
 def parar() -> None:
     _limpar_fila()
     if esta_falando():
@@ -130,38 +171,60 @@ def repetir() -> bool:
 
 # --------------------------------------------------------------------------- o narrador
 
-def _voz():
-    import comtypes.client
-    sp = comtypes.client.CreateObject("SAPI.SpVoice")
-    for v in sp.GetVoices():
-        desc = v.GetDescription()
-        if "Brazil" in desc or "Brasil" in desc or "Portug" in desc:
-            sp.Voice = v
-            break
-    sp.Rate = VELOCIDADE
-    return sp
-
-
 def _pediu_parar() -> bool:
-    if os.path.exists(ARQ_PARAR):
+    try:
+        quando = os.stat(ARQ_PARAR).st_mtime_ns
+        os.remove(ARQ_PARAR)
+    except OSError:
+        return False
+    # descarta só o que já estava na fila; um aviso pedido logo depois de "parar" continua
+    for p in _fila():
         try:
-            os.remove(ARQ_PARAR)
+            if int(os.path.basename(p).split("-")[1]) <= quando:
+                os.remove(p)
+        except (OSError, ValueError, IndexError):
+            pass
+    return True
+
+
+class _Vozes:
+    """Guarda a voz escolhida; se a escolha muda no meio do caminho, troca na próxima mensagem."""
+
+    def __init__(self) -> None:
+        self._chave, self._voz, self._reserva = None, None, None
+
+    def reserva(self):
+        if self._reserva is None:
+            import vozes
+            self._reserva = vozes.criar("windows:Maria", config()["velocidade"])
+        return self._reserva
+
+    def atual(self):
+        import vozes
+        c = config()
+        chave = (c["voz"], c["velocidade"])
+        if chave != self._chave:
+            self._chave, self._voz = chave, vozes.criar(c["voz"], c["velocidade"], PASTA)
+        return self._voz
+
+    def falar(self, texto: str) -> None:
+        try:
+            self.atual().falar(texto, _pediu_parar)
+        except Exception:  # noqa: BLE001 — sem internet, voz não instalada...: usa a voz do Windows
+            self._chave = None
+            if not _pediu_parar():
+                self.reserva().falar(texto, _pediu_parar)
+
+
+def _limpar_audios() -> None:
+    for p in glob.glob(os.path.join(PASTA, "voz-*.mp3")):
+        try:
+            os.remove(p)
         except OSError:
             pass
-        _limpar_fila()
-        return True
-    return False
 
 
-def _falar_interrompivel(sp, texto: str) -> None:
-    sp.Speak(texto, 1)  # assíncrono
-    while not sp.WaitUntilDone(100):
-        if _pediu_parar():
-            sp.Speak("", 3)  # assíncrono + descarta o que estava falando
-            return
-
-
-def _atender_fila(sp) -> None:
+def _atender_fila(voz: _Vozes) -> None:
     import sons
     ocioso_desde = time.monotonic()
     while time.monotonic() - ocioso_desde < 2.0:
@@ -184,15 +247,17 @@ def _atender_fila(sp) -> None:
             continue
         with open(ARQ_ULTIMA, "w", encoding="utf-8") as f:
             json.dump(msg, f, ensure_ascii=False)
-        sons.tocar(msg.get("tipo", "fim"))
+        if msg.get("tipo") in sons.NOTAS:
+            sons.tocar(msg["tipo"])
         if not _pediu_parar():
-            _falar_interrompivel(sp, msg["texto"])
+            voz.falar(msg["texto"])
         ocioso_desde = time.monotonic()
 
 
 def main() -> int:
     os.makedirs(PASTA, exist_ok=True)
     sp = None
+    _limpar_audios()
     while True:
         _k32.CreateMutexW.restype = ctypes.c_void_p
         h = _k32.CreateMutexW(None, True, MUTEX)
@@ -201,8 +266,9 @@ def main() -> int:
                 _k32.CloseHandle(ctypes.c_void_p(h))
             return 0
         try:
-            sp = sp or _voz()
+            sp = sp or _Vozes()
             _atender_fila(sp)
+            _limpar_audios()
         finally:
             _k32.ReleaseMutex(ctypes.c_void_p(h))
             _k32.CloseHandle(ctypes.c_void_p(h))

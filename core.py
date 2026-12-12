@@ -214,6 +214,8 @@ DEFAULT_MAPPING = """\
 #     fala: parar          cala a leitura de uma resposta da IA (um toque no play também cala)
 #     fala: repetir        lê de novo a última resposta
 #     fala: ligar | curta | desligar   lê a resposta toda / só avisa que terminou / fica em silêncio
+#     fala: trocar voz     passa para a próxima voz da lista (anuncia o nome)
+#     fala: mais rápido | mais devagar  muda a velocidade da leitura em 10%
 #
 #  Sem regra para o gesto: no modo captura o comando é repassado ao player (igual a 'pass').
 # ----------------------------------------------------------------------------

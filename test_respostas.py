@@ -69,6 +69,21 @@ class Gancho(unittest.TestCase):
         self.assertIsNone(mensagem_do_gancho({"hook_event_name": "PreToolUse"}))
 
 
+class Vozes(unittest.TestCase):
+    def test_dividir_primeiro_pedaco_curto(self):
+        from vozes import dividir
+        p = dividir("Primeira frase. " + "Outra frase longa aqui. " * 40)
+        self.assertEqual("Primeira frase. Outra frase longa aqui. Outra frase longa aqui. Outra frase longa aqui. "
+                         "Outra frase longa aqui. Outra frase longa aqui. Outra frase longa aqui.", p[0])
+        self.assertTrue(all(len(x) <= 450 for x in p))
+        self.assertEqual(" ".join(p), ("Primeira frase. " + "Outra frase longa aqui. " * 40).strip())
+
+    def test_catalogo_sem_repetir(self):
+        from vozes import CATALOGO
+        ids = [v[0] for v in CATALOGO]
+        self.assertEqual(len(ids), len(set(ids)))
+
+
 class Sons(unittest.TestCase):
     def test_wav_valido(self):
         for nome in ("fim", "aviso", "ouvindo", "enviado"):

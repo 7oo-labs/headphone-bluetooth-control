@@ -462,12 +462,23 @@ class App(tk.Tk):
         return ", ".join(done), pass_through
 
     def comando_fala(self, arg: str) -> str:
-        """Ações 'fala: parar | repetir | ligar | curta | desligar'."""
+        """Ações 'fala: parar | repetir | ligar | curta | desligar | mais rápido | mais devagar | trocar voz'."""
         if arg == "parar":
             fala.parar()
             return "parou a leitura"
         if arg == "repetir":
             return "repetindo a última resposta" if fala.repetir() else "nada para repetir"
+        if arg in ("mais rápido", "mais rapido", "mais devagar"):
+            v = fala.ajustar_velocidade(-0.1 if "devagar" in arg else 0.1)
+            fala.parar()
+            fala.anunciar(f"Velocidade {round(v * 100)} por cento.")
+            return f"velocidade {v}"
+        if arg in ("trocar voz", "próxima voz", "proxima voz"):
+            import vozes
+            nova = fala.proxima_voz()
+            fala.parar()
+            fala.anunciar(f"Agora quem fala é {vozes.nome_da_voz(nova)}.")
+            return f"voz: {nova}"
         modos = {"ligar": "completa", "completa": "completa", "curta": "curta", "desligar": "desligada"}
         if arg in modos:
             fala.definir_modo(modos[arg])

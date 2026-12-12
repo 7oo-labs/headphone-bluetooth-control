@@ -43,6 +43,8 @@ python -m unittest -v test_core
 | `respostas.py` | Transforma a resposta da IA em texto para ouvir (tira código, links, tabelas). Portátil. |
 | `fala.py` | **Narrador**: fila de mensagens faladas no fone, com parar/repetir/modos. |
 | `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
+| `vozes.py` | As vozes do narrador (Windows e vozes naturais), com velocidade e interrupção. |
+| `amostras_de_voz.py` | Toca amostras para escolher a voz e a velocidade. |
 | `gancho_claude.py` | Chamado pelo Claude Code quando uma resposta termina ou ele precisa de você. |
 | `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
 | `logs/` | Log CSV de cada sessão e perfis exportados. |
@@ -75,6 +77,29 @@ Use `command` + `args` (o programa é chamado direto). No app do Claude para Win
 comando exige o Git Bash e falha com "requires bash but Git Bash was not found".
 
 `logs/gancho.log` mostra cada aviso recebido (só os nomes dos campos, nunca o texto).
+
+### Escolher a voz
+
+```
+python amostras_de_voz.py              (ouve as 6 vozes, numeradas)
+python amostras_de_voz.py escolher 3   (passa a usar a voz 3)
+python amostras_de_voz.py velocidade   (ouve a voz escolhida em 100%, 120% e 140%)
+python amostras_de_voz.py escolher 3 1.2
+```
+
+| Nº | Voz | Como é |
+|---|---|---|
+| 1 | Maria | do Windows; funciona sem internet, mais robótica |
+| 2 | Francisca | natural, feminina |
+| 3 | Thalita | natural, feminina; lê bem palavras em inglês |
+| 4 | Antônio | natural, masculina |
+| 5 | Andrew | natural, masculina, multilíngue |
+| 6 | Ava | natural, feminina, multilíngue |
+
+As vozes naturais (2 a 6) são as do "Ler em voz alta" do Microsoft Edge (pacote `edge-tts`, instale com
+`python -m pip install edge-tts`). **Elas precisam de internet, e o texto lido é enviado à Microsoft para virar
+áudio.** Sem internet, o narrador volta sozinho para a voz do Windows. Pelo fone: `fala: trocar voz`,
+`fala: mais rápido` e `fala: mais devagar`.
 
 ## Como descobrir o que o seu fone faz
 
