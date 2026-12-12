@@ -91,7 +91,16 @@ class _UIA:
                     return nome[: -len(sufixo)].strip()
         return None
 
-    def abrir_conversa(self, janela, titulo: str) -> bool:
+    def esta_aberta(self, janela, titulo: str) -> bool:
+        """Busca rápida (~35 ms): procura direto pelo nome do botão do título."""
+        U = self.U
+        for sufixo in SUFIXOS_TITULO:
+            cond = self.uia.CreatePropertyCondition(U.UIA_NamePropertyId, titulo + sufixo)
+            if janela.FindFirst(U.TreeScope_Descendants, cond) is not None:
+                return True
+        return False
+
+    def abrir_conversa(self, janela, titulo: str, ao_clicar: Callable[[], None] | None = None) -> bool:
         """Abre a conversa pela lista lateral (os itens têm o título, às vezes seguido do estado)."""
         U = self.U
         cond = self.uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_HyperlinkControlTypeId)
@@ -111,11 +120,13 @@ class _UIA:
         if not p:
             return False
         p.QueryInterface(U.IUIAutomationInvokePattern).Invoke()
-        fim = time.monotonic() + 4.0
+        if ao_clicar:
+            ao_clicar()  # sinal sonoro já, enquanto a conversa carrega
+        fim = time.monotonic() + 6.0
         while time.monotonic() < fim:
-            if self.conversa_aberta(janela) == titulo and self.microfone(janela) is not None:
+            if self.esta_aberta(janela, titulo) and self.microfone(janela) is not None:
                 return True
-            time.sleep(0.15)
+            time.sleep(0.1)
         return False
 
     def enviar(self, janela, campo) -> str:
@@ -226,12 +237,12 @@ class Ditado:
             if alvo:
                 if self.destino_usado:
                     self.destino_usado()
-                aberta = uia.conversa_aberta(janela)
-                if aberta and aberta != alvo:
-                    if uia.abrir_conversa(janela, alvo):
+                if not uia.esta_aberta(janela, alvo) and uia.conversa_aberta(janela):
+                    t0 = time.monotonic()
+                    if uia.abrir_conversa(janela, alvo, ao_clicar=lambda: self._som("trocou")):
                         self._trocou_para = alvo
-                        self._som("trocou")
                         mic = uia.microfone(janela)
+                        self.avisar(f"ditado: abriu '{alvo}' em {time.monotonic() - t0:.1f} s")
                     else:
                         self.avisar(f"ditado: não achei a conversa '{alvo}' na lista; segue na aberta")
             self._texto_inicial = uia.texto(uia.campo(janela)).strip()

@@ -45,7 +45,7 @@ class RawRef:
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Headphone Bluetooth Control — botões do fone")
+        self.title(TITULO_JANELA)
         self.events: queue.Queue[InputEvent] = queue.Queue()
         self.engine = GestureEngine(self.on_gesture)
         self.rules = RuleSet()
@@ -610,7 +610,28 @@ class App(tk.Tk):
         self.destroy()
 
 
-def main() -> None:
+TITULO_JANELA = "Headphone Bluetooth Control — botões do fone"
+MUTEX_APP = "Local\\HeadphoneBluetoothControl.App"
+
+
+def ja_esta_aberto() -> bool:
+    """Uma cópia só: duas cópias fariam cada toque valer duas vezes. Se já há uma, traz a janela dela."""
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    main._mutex = k32.CreateMutexW(None, False, MUTEX_APP)  # fica aberto enquanto o app roda
+    if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+        return False
+    u32 = ctypes.windll.user32
+    hwnd = u32.FindWindowW(None, TITULO_JANELA)
+    if hwnd:
+        u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)
+    return True
+
+
+def main() -> int:
+    if ja_esta_aberto():
+        return 0
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:  # noqa: BLE001
@@ -620,7 +641,10 @@ def main() -> None:
         # Prioridade sobre o player desde o início (necessário para "apertar para falar").
         app.var_media.set(True)
         app.after(500, app._sync_capture)
+    if "--minimizado" in sys.argv:
+        app.after(800, app.iconify)  # abre com o Windows sem ficar na frente
     app.mainloop()
+    return 0
 
 
 if __name__ == "__main__":

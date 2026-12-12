@@ -67,7 +67,8 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [ ] configurável: limite de tamanho, ou perguntar "quer continuar?" depois de um trecho, dizendo quanto falta;
   - [ ] voz natural local (ex. Piper), para quem não quer enviar o texto à internet;
   - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
-- [ ] **6. Em segundo plano**: ícone perto do relógio, iniciar com o Windows.
+- [~] **6. Em segundo plano**: [x] iniciar com o Windows, minimizado (`iniciar_com_windows.py`);
+      [x] uma cópia só (abrir de novo traz a janela); [ ] ícone perto do relógio.
 - [ ] **6b. Outros controles, com ou sem fone**:
   - modo "sem fone": as mesmas ações por teclado ou outro controle, e a leitura pelas caixas de som;
   - controles de jogo (Xbox e similares, via XInput) e joysticks genéricos (via Raw Input/HID), com os mesmos

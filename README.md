@@ -17,8 +17,18 @@ Licença [MIT](LICENSE).
 Dois cliques em `iniciar.cmd`, ou:
 
 ```powershell
-pythonw app.py
+pythonw app.py --capturar
 ```
+
+O app abre uma vez só: se você abrir de novo, ele só traz a janela que já está aberta para a frente.
+
+**Abrir sozinho com o Windows** (minimizado, já com a captura ligada):
+
+```powershell
+python iniciar_com_windows.py
+```
+
+Para desligar: `python iniciar_com_windows.py desligar`. Para saber se está ligado: `... status`.
 
 Primeira vez em outra máquina:
 
@@ -44,6 +54,7 @@ python -m unittest -v test_core
 | `fala.py` | **Narrador**: fila de mensagens faladas no fone, com parar/repetir/modos. |
 | `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
 | `vozes.py` | As vozes do narrador (Windows e vozes naturais), com velocidade e interrupção. |
+| `iniciar_com_windows.py` | Liga/desliga a abertura automática do app ao entrar no Windows. |
 | `ditado.py` | Apertar para falar: liga/desliga o ditado do programa em foco e envia, pela acessibilidade. |
 | `amostras_de_voz.py` | Toca amostras para escolher a voz e a velocidade. |
 | `gancho_claude.py` | Chamado pelo Claude Code quando uma resposta termina ou ele precisa de você. |
