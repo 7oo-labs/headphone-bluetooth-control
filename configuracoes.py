@@ -1,4 +1,4 @@
-"""Tela de configurações, com letras grandes e linguagem simples.
+"""Tela de configurações: visual limpo, alto contraste, letras de 12pt para cima e linguagem simples.
 
 Abre pelo botão "Configurações" do app, ou sozinha: pythonw configuracoes.py
 Cada mudança vale na hora (o narrador relê as configurações a cada mensagem).
@@ -12,10 +12,22 @@ import fala
 import iniciar_com_windows
 import vozes
 
-FONTE = ("Segoe UI", 16)
-FONTE_TITULO = ("Segoe UI", 20, "bold")
-FONTE_DICA = ("Segoe UI", 13)
-FUNDO, TEXTO, DICA, DESTAQUE = "#111111", "#FFFFFF", "#D0D0D0", "#FFD54A"
+FAMILIA = "Segoe UI"
+F_CABECALHO = (FAMILIA, 20, "bold")
+F_SUB = (FAMILIA, 12)
+F_TITULO = (FAMILIA, 15, "bold")
+F_TEXTO = (FAMILIA, 13)
+F_DICA = (FAMILIA, 12)
+F_NUMERO = (FAMILIA, 22, "bold")
+
+FUNDO = "#15161A"        # fundo da janela
+CARTAO = "#202229"       # fundo de cada bloco
+LINHA = "#30333C"        # borda dos blocos
+TEXTO = "#F2F2F2"
+DICA = "#B9BDC7"         # texto secundário (contraste > 8:1 sobre o cartão)
+SELECIONADO = "#2F5DA8"  # opção escolhida (texto branco por cima, contraste > 6:1)
+PASSAR = "#2A2D36"       # opção sob o mouse
+DESTAQUE = "#FFC940"     # botões principais (texto preto por cima)
 
 MODOS = [("completa", "Ler a resposta inteira"),
          ("curta", "Só avisar que terminou"),
@@ -26,77 +38,100 @@ class Configuracoes(tk.Toplevel):
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master)
         self.title("Configurações")
-        self.configure(bg=FUNDO, padx=24, pady=16)
-        self.option_add("*Font", FONTE)
+        self.configure(bg=FUNDO)
+        self.resizable(False, False)
         c = fala.config()
 
-        esq = tk.Frame(self, bg=FUNDO)
-        dir_ = tk.Frame(self, bg=FUNDO)
-        esq.grid(row=0, column=0, sticky="nw", padx=(0, 32))
-        dir_.grid(row=0, column=1, sticky="nw")
-        alvo = [esq]
+        # --- Cabeçalho
+        topo = tk.Frame(self, bg=FUNDO)
+        topo.pack(fill="x", padx=28, pady=(22, 6))
+        tk.Label(topo, text="Configurações", font=F_CABECALHO, fg=TEXTO, bg=FUNDO).pack(anchor="w")
+        tk.Label(topo, text="Tudo o que você muda aqui vale na hora.", font=F_SUB, fg=DICA, bg=FUNDO).pack(anchor="w")
 
-        def titulo(txt: str) -> None:
-            tk.Label(alvo[0], text=txt, font=FONTE_TITULO, fg=DESTAQUE, bg=FUNDO, anchor="w").pack(fill="x", pady=(14, 4))
-
-        def dica(txt: str) -> None:
-            tk.Label(alvo[0], text=txt, font=FONTE_DICA, fg=DICA, bg=FUNDO, anchor="w", justify="left",
-                     wraplength=520).pack(fill="x")
-
-        def opcao(var: tk.Variable, valor, texto: str, ao_mudar) -> None:
-            tk.Radiobutton(alvo[0], text=texto, variable=var, value=valor, command=ao_mudar, anchor="w",
-                           fg=TEXTO, bg=FUNDO, selectcolor="#333333", activebackground="#222222",
-                           activeforeground=TEXTO, highlightthickness=2, takefocus=True).pack(fill="x")
+        corpo = tk.Frame(self, bg=FUNDO)
+        corpo.pack(fill="both", padx=20, pady=(6, 0))
+        esq, dir_ = tk.Frame(corpo, bg=FUNDO), tk.Frame(corpo, bg=FUNDO)
+        esq.grid(row=0, column=0, sticky="n", padx=8)
+        dir_.grid(row=0, column=1, sticky="n", padx=8)
 
         # --- Voz
-        titulo("Voz que lê as respostas")
+        bloco = self._cartao(esq, "Voz que lê as respostas")
         self.var_voz = tk.StringVar(value=c["voz"])
         for vid, nome, desc in vozes.CATALOGO:
-            opcao(self.var_voz, vid, f"{nome} — {desc}", self._mudou_voz)
-        dica("As vozes naturais precisam de internet: o texto da resposta é enviado à Microsoft para virar fala.")
+            self._opcao(bloco, self.var_voz, vid, f"{nome}  ·  {desc}", self._mudou_voz)
+        self._dica(bloco, "As vozes naturais precisam de internet: o texto da resposta vai para a Microsoft "
+                          "virar fala. A voz Maria funciona sem internet.")
 
         # --- Velocidade
-        titulo("Velocidade da fala")
-        linha = tk.Frame(esq, bg=FUNDO)
-        linha.pack(fill="x", pady=4)
+        bloco = self._cartao(esq, "Velocidade da fala")
+        linha = tk.Frame(bloco, bg=CARTAO)
+        linha.pack(fill="x", pady=(2, 0))
         self.var_vel = tk.DoubleVar(value=c["velocidade"])
-        self._botao(linha, "Mais devagar", lambda: self._passo(-0.1)).pack(side="left")
-        self.lbl_vel = tk.Label(linha, fg=TEXTO, bg=FUNDO, width=8, font=FONTE_TITULO)
-        self.lbl_vel.pack(side="left", padx=12)
-        self._botao(linha, "Mais rápido", lambda: self._passo(+0.1)).pack(side="left")
-        self._botao(esq, "Ouvir um exemplo", self._exemplo).pack(anchor="w", pady=(8, 0))
+        self._botao(linha, "−  Mais devagar", lambda: self._passo(-0.1), secundario=True).pack(side="left")
+        self.lbl_vel = tk.Label(linha, fg=TEXTO, bg=CARTAO, width=6, font=F_NUMERO)
+        self.lbl_vel.pack(side="left", padx=10)
+        self._botao(linha, "+  Mais rápido", lambda: self._passo(+0.1), secundario=True).pack(side="left")
+        self._botao(linha, "▶  Ouvir exemplo", self._exemplo).pack(side="right")
         self._mostrar_vel()
 
         # --- Modo de leitura
-        alvo[0] = dir_
-        titulo("Quando o Claude termina")
+        bloco = self._cartao(dir_, "Quando o Claude termina")
         self.var_modo = tk.StringVar(value=fala.modo())
         for valor, texto in MODOS:
-            opcao(self.var_modo, valor, texto, lambda: fala.definir_modo(self.var_modo.get()))
+            self._opcao(bloco, self.var_modo, valor, texto, lambda: fala.definir_modo(self.var_modo.get()))
 
         # --- Conversa
-        titulo("Responder à conversa que avisou")
-        dica("Se você tocar o play logo depois de ouvir um aviso, o app abre a conversa que avisou. "
-             "Depois desse prazo, o ditado vai para a conversa que estiver aberta.")
+        bloco = self._cartao(dir_, "Responder à conversa que avisou")
+        self._dica(bloco, "Se você tocar o play logo depois de um aviso, o app abre a conversa que avisou. "
+                          "Depois do prazo, a resposta vai para a conversa aberta.", topo=False)
         self.var_prazo = tk.IntVar(value=int(c.get("prazo_conversa", 5)))
         for m in (0, 2, 5, 10):
-            opcao(self.var_prazo, m, "Nunca trocar de conversa" if m == 0 else f"Até {m} minutos depois",
-                  lambda: fala.salvar_config(prazo_conversa=self.var_prazo.get()))
+            self._opcao(bloco, self.var_prazo, m, "Nunca trocar de conversa" if m == 0 else f"Até {m} minutos depois",
+                        lambda: fala.salvar_config(prazo_conversa=self.var_prazo.get()))
 
         # --- Iniciar com o Windows
-        titulo("Ao ligar o computador")
+        bloco = self._cartao(dir_, "Ao ligar o computador")
         self.var_inicio = tk.BooleanVar(value=os.path.exists(iniciar_com_windows.ATALHO))
-        tk.Checkbutton(dir_, text="Abrir este app sozinho, minimizado", variable=self.var_inicio,
-                       command=self._mudou_inicio, anchor="w", fg=TEXTO, bg=FUNDO, selectcolor="#333333",
-                       activebackground="#222222", activeforeground=TEXTO, highlightthickness=2).pack(fill="x")
+        tk.Checkbutton(bloco, text="  Abrir este app sozinho, minimizado", variable=self.var_inicio,
+                       command=self._mudou_inicio, anchor="w", font=F_TEXTO, fg=TEXTO, bg=CARTAO,
+                       selectcolor=SELECIONADO, activebackground=PASSAR, activeforeground=TEXTO,
+                       highlightthickness=0, bd=0, padx=6, pady=6, cursor="hand2").pack(fill="x")
 
-        self._botao(dir_, "Fechar", self.destroy).pack(anchor="e", pady=(28, 0))
+        # --- Rodapé
+        rodape = tk.Frame(self, bg=FUNDO)
+        rodape.pack(fill="x", padx=28, pady=(10, 20))
+        tk.Label(rodape, text="Esc fecha esta janela", font=F_DICA, fg=DICA, bg=FUNDO).pack(side="left")
+        self._botao(rodape, "Fechar", self.destroy).pack(side="right")
         self.bind("<Escape>", lambda e: self.destroy())
 
     # ------------------------------------------------------------------
-    def _botao(self, pai, texto, cmd) -> tk.Button:
-        return tk.Button(pai, text=texto, command=cmd, fg="#000000", bg=DESTAQUE, activebackground="#FFE58A",
-                         relief="flat", padx=14, pady=6, highlightthickness=2, takefocus=True)
+    def _cartao(self, pai, titulo: str) -> tk.Frame:
+        borda = tk.Frame(pai, bg=LINHA)
+        borda.pack(fill="x", pady=8)
+        dentro = tk.Frame(borda, bg=CARTAO, padx=16, pady=12)
+        dentro.pack(fill="both", padx=1, pady=1)
+        tk.Label(dentro, text=titulo, font=F_TITULO, fg=TEXTO, bg=CARTAO, anchor="w").pack(fill="x", pady=(0, 6))
+        return dentro
+
+    def _dica(self, pai, texto: str, topo: bool = True) -> None:
+        tk.Label(pai, text=texto, font=F_DICA, fg=DICA, bg=CARTAO, anchor="w", justify="left",
+                 wraplength=480).pack(fill="x", pady=(8, 0) if topo else (0, 8))
+
+    def _opcao(self, pai, var: tk.Variable, valor, texto: str, ao_mudar) -> None:
+        """Opção que parece uma faixa clicável: a escolhida fica azul."""
+        b = tk.Radiobutton(pai, text=texto, variable=var, value=valor, command=ao_mudar, indicatoron=False,
+                           anchor="w", font=F_TEXTO, fg=TEXTO, bg=CARTAO, selectcolor=SELECIONADO,
+                           activebackground=PASSAR, activeforeground=TEXTO, relief="flat", offrelief="flat",
+                           bd=0, padx=12, pady=7, highlightthickness=0, cursor="hand2", takefocus=True)
+        b.pack(fill="x", pady=1)
+        b.bind("<Enter>", lambda e: b.config(bg=PASSAR))
+        b.bind("<Leave>", lambda e: b.config(bg=CARTAO))
+
+    def _botao(self, pai, texto, cmd, secundario: bool = False) -> tk.Button:
+        cor, letra, ativo = (PASSAR, TEXTO, LINHA) if secundario else (DESTAQUE, "#000000", "#FFD873")
+        return tk.Button(pai, text=texto, command=cmd, font=F_TEXTO, fg=letra, bg=cor, activebackground=ativo,
+                         activeforeground=letra, relief="flat", bd=0, padx=14, pady=6, cursor="hand2",
+                         takefocus=True)
 
     def _mostrar_vel(self) -> None:
         self.lbl_vel.config(text=f"{self.var_vel.get():.1f}×".replace(".", ","))
