@@ -44,10 +44,15 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 - [~] **4. Conversa por voz (apertar para falar)**: feito para o app do Claude (`ditado.py`, botão de ditado
   acionado por UI Automation; regras `{programa}`). Falta: Codex e Antigravity (o Antigravity tem os botões
   "Record voice memo" e "Start Voice mode"), e anunciar para qual conversa a mensagem vai.
-  - toque no play → sinal sonoro → aciona o **ditado do próprio app em foco** (Claude Code, Codex, Antigravity…),
-    que transcreve melhor que o Windows;
-  - toque no play de novo → para o ditado e envia → sinal sonoro;
-  - regras por programa em foco: o mesmo botão faz play/pausa no YouTube e "falar" no assistente de IA.
+  - [x] toque no play → sinal sonoro → liga o **ditado do próprio app em foco**, que transcreve melhor que o Windows;
+  - [x] toque no play de novo → para o ditado e envia → sinal sonoro. *Confirmado no fone.*
+  - [x] regras por programa em foco: o mesmo botão faz play/pausa no YouTube e "falar" no Claude;
+  - [x] **conferir antes de enviar**: durante o ditado, qualquer outro botão (próxima, volume…) para sem enviar,
+    toca um sinal grave e lê o texto em voz alta; um toque no play envia; se você editar o texto, nada é enviado.
+  - [ ] outras formas de conferir/desistir, para escolher nas configurações:
+    - prazo para desistir: depois do play, alguns segundos para cancelar com outro botão;
+    - sempre conferir: o play só para; a leitura do texto vem antes, e outro play envia;
+    - escolher qual botão faz o quê (ex.: "próxima" cancela de vez, "volume" confere).
 - [~] **5. Ouvir a resposta sem olhar a tela**:
   - [x] Claude Code: ganchos `Stop` / `Notification` → `gancho_claude.py` → narrador (`fala.py`) fala no fone,
     com o nome do projeto, sinal sonoro suave, fila, "parar" (toque no play) e "repetir". *Confirmado no fone.*
@@ -64,3 +69,12 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
     gestos (1x, 2x, segurar) e as mesmas ações.
 - [ ] **7. IA local olhando a tela**: só para telas imprevistas (OCR + modelo de visão leve, ex. via Ollama).
 - [ ] **8. Outros sistemas**: Linux (evdev/MPRIS) e Android (MediaSession), reaproveitando o `core.py`.
+- [ ] **9. Leitor de tela por botões** (inspirado no TalkBack, o leitor de tela do Android): navegar pelos
+      elementos da janela com os botões do fone ou do controle (próximo/anterior elemento, ativar, ler tudo),
+      usando a mesma acessibilidade (UI Automation) que o ditado já usa, e a mesma voz do narrador.
+
+## Nome do projeto
+
+O nome atual fala em "fone Bluetooth", mas o projeto já vai além: funciona sem fone (teclado, controle de jogo),
+conversa com IA e pode virar um leitor de tela. Vale escolher um nome mais amplo antes de divulgar. O GitHub
+redireciona o endereço antigo depois de renomear.

@@ -2,7 +2,9 @@
 
 fim     -> duas notas subindo  (uma resposta terminou)
 aviso   -> duas notas descendo (o agente precisa de você)
-ouvindo -> uma nota curta      (reservado para "apertar para falar")
+ouvindo -> uma nota curta      (o ditado ligou: pode falar)
+enviado -> duas notas subindo, agudas (mensagem enviada)
+revisar -> duas notas descendo, graves (parou sem enviar, para você conferir)
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ NOTAS = {
     "aviso": [(880.0, 0.14), (659.3, 0.14), (659.3, 0.22)],
     "ouvindo": [(783.99, 0.12)],
     "enviado": [(783.99, 0.10), (1046.5, 0.16)],
+    "revisar": [(659.3, 0.12), (523.25, 0.20)],
 }
 
 

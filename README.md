@@ -59,6 +59,9 @@ Com o app aberto (pelo `iniciar.cmd`, que já liga a captura) e a janela do Clau
 2. **Outro toque no play**: o ditado desliga, o app espera o texto aparecer no campo e envia. Toca um sinal de
    "enviado". Se nenhum texto chegar, toca o sinal de aviso e nada é enviado.
 3. Se o Claude estiver lendo uma resposta, o toque no play só cala a leitura.
+4. **Quer conferir antes?** Durante o ditado, aperte qualquer outro botão (próxima, volume…). O ditado para sem
+   enviar, toca um sinal grave e o texto é lido para você. Um toque no play envia. Se você mudar o texto, o
+   play volta a ser "começar a falar".
 
 Nos outros programas, o play continua sendo play/pausa. A regra é `{claude} PLAY_PAUSE.x1 = ditado` no
 `mapeamento.txt`. Use `ditado: sem enviar` para revisar antes de mandar, ou `ditado: cancelar`.

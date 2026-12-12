@@ -61,7 +61,8 @@ class App(tk.Tk):
         self.last_volabs = ("", -100000)           # (gesto de volume, horário) para filtrar o eco
         self.last_slow = 0
         self.voice = Voice()
-        self.ditado = Ditado(lambda s: self.events.put(InputEvent("status", key="ditado", detail=s)))
+        self.ditado = Ditado(lambda s: self.events.put(InputEvent("status", key="ditado", detail=s)),
+                             ler=lambda t: fala.anunciar("Para conferir: " + t))
 
         LOG_DIR.mkdir(exist_ok=True)
         self.log_path = LOG_DIR / f"eventos_{datetime.now():%Y%m%d_%H%M%S}.csv"
@@ -406,7 +407,16 @@ class App(tk.Tk):
         except Exception:  # noqa: BLE001
             programa = ""
         rule = self.rules.find(g.name, device, programa)
-        if g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
+        acoes = parse_actions(rule.action) if rule else []
+        eh_ditado = bool(acoes) and acoes[0][0] == "ditado"
+        if self.ditado.gravando and not eh_ditado:
+            # Qualquer outro botão durante o ditado: para, não envia e lê o texto para conferir.
+            self.ditado.parar_para_conferir()
+            rule, done, pass_through = None, "ditado parado para conferir (não enviou)", False
+        elif self.ditado.conferindo and eh_ditado:
+            fala.parar()  # se estiver lendo o texto para conferir, cala e envia
+            done, pass_through = self.run_actions(rule, g, device)
+        elif g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
             # Enquanto o app lê uma resposta, um toque no play só faz calar a leitura.
             fala.parar()
             rule, done, pass_through = None, "parou a leitura da resposta", False

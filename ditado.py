@@ -95,16 +95,35 @@ class _UIA:
 class Ditado:
     """Roda numa thread própria (UI Automation é lento e não pode travar a tela)."""
 
-    def __init__(self, avisar: Callable[[str], None], sons: bool = True) -> None:
+    def __init__(self, avisar: Callable[[str], None], sons: bool = True,
+                 ler: Callable[[str], None] | None = None) -> None:
         self.avisar = avisar
         self.sons = sons
+        self.ler = ler            # lê em voz alta o texto que ficou para conferir
         self._fila: queue.Queue = queue.Queue()
         self._gravando_em = None  # janela onde o ditado foi ligado
         self._texto_inicial = ""  # o que já estava no campo antes de começar a falar
+        self._conferir = None     # (janela, texto) parado sem enviar, esperando o "pode enviar"
         threading.Thread(target=self._trabalhar, daemon=True, name="ditado").start()
 
+    @property
+    def gravando(self) -> bool:
+        return self._gravando_em is not None
+
+    @property
+    def conferindo(self) -> bool:
+        return self._conferir is not None
+
     def alternar(self, enviar: bool = True) -> None:
+        """Play: liga o ditado; se já está gravando, para e envia; se está conferindo, envia."""
         self._fila.put(("alternar", enviar))
+
+    def parar_para_conferir(self) -> None:
+        """Outro botão durante o ditado: para, NÃO envia e lê o texto para você conferir."""
+        self._fila.put(("conferir", False))
+
+    def esquecer_conferencia(self) -> None:
+        self._conferir = None
 
     def cancelar(self) -> None:
         self._fila.put(("cancelar", False))
@@ -130,17 +149,30 @@ class Ditado:
                 self.avisar(f"ditado ERRO: {ex}")
 
     def _executar(self, uia: _UIA, cmd: str, enviar: bool) -> str:
+        if cmd == "alternar" and self._conferir and not self._gravando_em:
+            janela, conferido = self._conferir
+            self._conferir = None
+            campo = uia.campo(janela)
+            if campo is not None and uia.texto(campo).strip() == conferido:
+                como = uia.enviar(janela, campo)
+                self._som("enviado")
+                return f"enviado depois de conferir ({como}): {len(conferido)} letras"
+            # o texto mudou (você editou ou enviou à mão): segue como um toque normal
+
         janela = self._gravando_em or uia.janela_em_foco()
         mic = uia.microfone(janela)
         if mic is None:
             raise ErroDitado("não achei o botão de ditado neste programa")
         gravando = uia.estado(mic) == 1
 
+        if cmd == "conferir" and not gravando:
+            return "nada sendo ditado"
         if cmd == "cancelar" or not gravando:
             if cmd == "cancelar":
                 if gravando:
                     uia.alternar(mic)
                 self._gravando_em = None
+                self._conferir = None
                 return "ditado cancelado"
             self._texto_inicial = uia.texto(uia.campo(janela)).strip()
             uia.alternar(mic)
@@ -160,6 +192,12 @@ class Ditado:
         if not texto or texto == self._texto_inicial:
             self._som("aviso")
             return f"ditado desligado: nenhum texto novo (campo com {len(texto)} letras)"
+        if cmd == "conferir":
+            self._conferir = (janela, texto)
+            self._som("revisar")
+            if self.ler:
+                self.ler(texto)
+            return f"parado para conferir: {len(texto)} letras (play envia)"
         if not enviar:
             return "ditado desligado: texto no campo, sem enviar"
         como = uia.enviar(janela, campo)
