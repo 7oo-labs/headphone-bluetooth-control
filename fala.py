@@ -159,8 +159,12 @@ def _guardar_conversa(msg: dict) -> None:
         pass
 
 
-def ultima_conversa(ate_minutos: float = 5.0) -> str | None:
-    """Título da conversa que avisou por último, se foi há pouco tempo."""
+def ultima_conversa(ate_minutos: float | None = None) -> str | None:
+    """Título da conversa que avisou por último, se foi há pouco tempo (prazo nas configurações; 0 = nunca)."""
+    if ate_minutos is None:
+        ate_minutos = float(config().get("prazo_conversa", 5))
+    if ate_minutos <= 0:
+        return None
     try:
         with open(ARQ_CONVERSA, encoding="utf-8") as f:
             d = json.load(f)

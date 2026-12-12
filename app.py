@@ -125,6 +125,8 @@ class App(tk.Tk):
         self.var_hold = tk.IntVar(value=700)
         ttk.Spinbox(row2, from_=300, to=3000, increment=50, width=6, textvariable=self.var_hold,
                     command=self._sync_timing).pack(side="left")
+        tk.Button(row2, text="Configurações", command=self.abrir_configuracoes, font=("Segoe UI", 14, "bold"),
+                  fg="#000000", bg="#FFD54A", relief="flat", padx=12).pack(side="left", padx=(8, 0))
         for text, cmd in (("Editar mapeamento", self.edit_mapping), ("Recarregar", lambda: self.load_mapping(True)),
                           ("Exportar perfil", self.export_profile), ("Abrir pasta de logs", lambda: os.startfile(LOG_DIR)),
                           ("Limpar", self.clear)):
@@ -174,6 +176,16 @@ class App(tk.Tk):
         sb.pack(side="right", fill="y")
         tv.pack(side="left", fill="both", expand=True)
         return tv
+
+    def abrir_configuracoes(self) -> None:
+        import configuracoes
+        janela = getattr(self, "_janela_config", None)
+        if janela is not None and janela.winfo_exists():
+            janela.deiconify()
+            janela.lift()
+            janela.focus_force()
+            return
+        self._janela_config = configuracoes.abrir(self)
 
     def _sync_capture(self) -> None:
         self.input.capture_media = self.var_media.get()
