@@ -28,14 +28,17 @@ linguagem simples, sinais sonoros e respostas faladas.
 | Segurar direito / esquerdo | Próxima / anterior (o próprio fone já interpreta o "segurar") |
 
 Com um player do YouTube aberto, o gancho de teclado deixou de receber os comandos, mas o Raw Input continuou
-recebendo. O app passa a usar o Raw Input como reserva e mostra qual programa estava em primeiro plano.
+recebendo. **Causa encontrada:** com o laço do Tkinter no mesmo processo, o Windows não chama o gancho (0 de 4 teclas;
+sem Tkinter, 4 de 4). Agora a escuta roda num processo separado (`input_service.py`). O Raw Input continua como reserva,
+e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 
 ## Etapas
 
 - [x] **0. POC**: captura, identificação do fone, gestos, mapeamento por arquivo.
 - [x] **1. Organização**: repositório público, licença MIT.
-- [ ] **2. Confiabilidade**: toques sem soltura, reserva via Raw Input, fone identificado pela saída de áudio,
-      filtro do volume duplicado, diagnóstico do programa em foco.
+- [x] **2. Confiabilidade**: escuta em processo separado, toques sem soltura, reserva via Raw Input, fone
+      identificado pela saída de áudio (só quando ela é um fone), filtro do volume duplicado, diagnóstico do
+      programa em foco. *Falta confirmar com o M10 de verdade.*
 - [ ] **3. Visual acessível**: 12pt+, "Meus fones" (um cartão por fone), assistente "Aprender um fone novo"
       ("aperte uma vez… agora duas…"), "O que fazer quando…" com listas de escolha, log técnico em "Avançado".
 - [ ] **4. Conversa por voz (apertar para falar)**:

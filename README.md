@@ -37,7 +37,8 @@ python -m unittest -v test_core
 | Arquivo | O que é |
 |---|---|
 | `core.py` | **Núcleo portável**: motor de gestos + regras. Não depende do SO. |
-| `win_input.py` | **Adaptador Windows**: gancho de teclado, Raw Input, volume, teclas, voz. |
+| `win_input.py` | **Adaptador Windows**: gancho de teclado, Raw Input, volume, teclas, voz, programa em foco. |
+| `input_service.py` | **Serviço de escuta** em processo separado. Com o Tkinter no mesmo processo, o Windows não chama o gancho de teclado. |
 | `app.py` | Interface (Tkinter), ações, log e perfil. |
 | `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
 | `logs/` | Log CSV de cada sessão e perfis exportados. |

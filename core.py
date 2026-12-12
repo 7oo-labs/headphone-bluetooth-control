@@ -84,6 +84,15 @@ class GestureEngine:
         self._get(key).vol_delta += vol_delta
         self.feed(key, False, t)
 
+    def extend(self, key: str, t: int, vol_delta: float = 0.0) -> None:
+        """Junta um eco (ex.: a 2ª notificação de volume do mesmo toque) ao toque anterior, sem contar outro toque."""
+        s = self._get(key)
+        if s.taps == 0 or s.down:
+            self.tap(key, t, vol_delta)  # o gesto anterior já foi emitido: vira um toque novo
+            return
+        s.vol_delta += vol_delta
+        s.last_up_at = t
+
     def tick(self, now: int) -> None:
         for key, s in list(self._states.items()):
             if s.down and not s.hold_fired and now - s.down_at >= self.hold_ms:

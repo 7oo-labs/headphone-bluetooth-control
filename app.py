@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -20,7 +21,11 @@ from tkinter import ttk
 
 from core import DEFAULT_BODY, DEFAULT_MAPPING, Gesture, GestureEngine, RuleSet, fill, now_ms, parse_actions
 from win_input import (MEDIA_KEYS, NAME_TO_VK, USAGES_WITH_VK, VOLUME_KEYS, InputEvent, Voice, VolumeMonitor,
-                       WinInput, send_hotkey, tap_key, usage_to_key)
+                       foreground_app, send_hotkey, tap_key, usage_to_key)
+from input_service import InputServiceClient
+
+ECHO_MS = 150        # notificações repetidas do mesmo comando chegam dentro desse intervalo
+HOOK_MISS_MS = 150   # se o Raw Input viu a tecla e o gancho não, nesse intervalo, o gancho foi "pulado"
 
 BASE = Path(__file__).resolve().parent
 MAP_PATH = BASE / "mapeamento.txt"
@@ -49,6 +54,9 @@ class App(tk.Tk):
         self.profile_count: dict[str, int] = {}
         self.status = {"hook": "?", "raw_input": "?", "volume": "?"}
         self.last_vol_key_at = -100000
+        self.last_hook_down: dict[str, int] = {}   # tecla -> última vez que o gancho viu o "apertou"
+        self.raw_driven: set[str] = set()          # teclas cujo "apertou" veio só pelo Raw Input
+        self.last_volabs = ("", -100000)           # (gesto de volume, horário) para filtrar o eco
         self.last_slow = 0
         self.voice = Voice()
 
@@ -60,7 +68,8 @@ class App(tk.Tk):
         self._build_ui()
         self.add_raw("SISTEMA", "início", "", "", f"log: {self.log_path}")
 
-        self.input = WinInput(self.events)
+        # A escuta dos botões roda num processo separado: com o Tkinter no mesmo processo o gancho não é chamado.
+        self.input = InputServiceClient(self.events)
         self.input.start()
 
         self.volume: VolumeMonitor | None = None
@@ -137,7 +146,7 @@ class App(tk.Tk):
                                    [("Dispositivo", 200), ("Gesto", 150), ("Vezes", 50), ("Último", 80), ("Mapeado para", 200)], weight=2)
 
         colors = {"HOOK": "#1f4fd1", "RAW-HID": "#7a1fa2", "RAW-KBD": "#5a4fcf", "VOLUME": "#1e8a50",
-                  "APPCMD": "#d2691e", "REPLAY": "#888888", "POST": "#00796b"}
+                  "APPCMD": "#d2691e", "REPLAY": "#888888", "POST": "#00796b", "AVISO": "#b00020"}
         for tag, fg in colors.items():
             self.tv_raw.tag_configure(tag, foreground=fg)
         self.tv_raw.tag_configure("SISTEMA", background="#faf8e6")
@@ -204,6 +213,9 @@ class App(tk.Tk):
         self.after(15, self.pump)
 
     def slow_tasks(self) -> None:
+        if not self.input.alive():
+            self.add_raw("AVISO", "serviço de escuta", "", "", "o serviço parou; reiniciando")
+            self.input.start()
         if self.volume and self.volume.default_id() != self.volume.device_id:
             self._bind_volume()  # trocou a saída de áudio (ex.: conectou outro fone)
         try:
@@ -223,20 +235,57 @@ class App(tk.Tk):
             state = "down" if ev.down else "up"
             if ev.ours:
                 self.add_raw("REPLAY", ev.key, state, "(gerado pelo app)", "repassado ao player/sistema")
+                if ev.key in VOLUME_KEYS:
+                    self.last_vol_key_at = ev.t  # a mudança de volume que vem a seguir é nossa, não um gesto
                 return
             detail = ev.detail + ("  BLOQUEADO (captura)" if ev.suppressed else "  seguiu para o player")
             self.add_raw("HOOK", ev.key, state, "", detail)
+            if ev.down:
+                self.last_hook_down[ev.key] = ev.t
             if ev.key in VOLUME_KEYS:
                 self.last_vol_key_at = ev.t
-            self.engine.feed(ev.key, ev.down, ev.t)
+            self.feed_key(ev.key, ev.down, ev.t, synthetic=ev.injected and ev.scan == 0)
         elif ev.kind == "raw_kbd":
+            if ev.ours:
+                return  # nossa própria repetição para o player: já aparece como REPLAY
             d = ev.device
             self.recent.append(RawRef(ev.t, d.name, ev.key, False))
             self.add_raw("RAW-KBD", ev.key, "down" if ev.down else "up", d.name, f"{ev.detail} | {d.chain}")
+            self.raw_fallback(ev)
         elif ev.kind == "raw_hid":
             self.handle_hid(ev)
         elif ev.kind == "appcmd":
             self.add_raw("APPCMD", ev.key, "", "", "comando de app que nenhum programa tratou")
+
+    def feed_key(self, key: str, down: bool, t: int, synthetic: bool) -> None:
+        """Teclas sintetizadas pelo Windows a partir do Bluetooth (sem scan code) muitas vezes vêm só com o
+        'apertou', sem o 'soltou'. Para elas, cada 'apertou' é um toque; o fone já interpretou o 'segurar'."""
+        if synthetic:
+            if down:
+                self.engine.tap(key, t)
+            return
+        self.engine.feed(key, down, t)
+
+    def raw_fallback(self, ev: InputEvent) -> None:
+        """Se o gancho de teclado não viu a tecla (outro programa pegou antes, janela de administrador em foco...),
+        o Raw Input ainda vê: usa ele para não perder o gesto e mostra quem estava em primeiro plano."""
+        if ev.down:
+            if ev.t - self.last_hook_down.get(ev.key, -100000) <= HOOK_MISS_MS:
+                return  # o gancho viu: tudo certo
+            self.raw_driven.add(ev.key)
+            fg = foreground_app()
+            self.add_raw("AVISO", ev.key, "", "", f"o gancho de teclado não recebeu esta tecla (gesto lido pelo Raw "
+                                                  f"Input, sem poder bloquear o player). Em primeiro plano: {fg}")
+            self.feed_key(ev.key, True, ev.t, synthetic=ev.injected)
+        elif ev.key in self.raw_driven:
+            self.raw_driven.discard(ev.key)
+            self.feed_key(ev.key, False, ev.t, synthetic=ev.injected)
+
+    def output_short_name(self) -> str:
+        """'Fones de ouvido (M10)' -> 'M10'."""
+        name = self.volume.device_name if self.volume else ""
+        m = re.search(r"\(([^()]+)\)\s*$", name)
+        return m.group(1).strip() if m else name
 
     def handle_hid(self, ev: InputEvent) -> None:
         d = ev.device
@@ -299,12 +348,23 @@ class App(tk.Tk):
         key = None
         if abs(delta) >= 0.001:
             key = "VOLABS_UP" if delta > 0 else "VOLABS_DOWN"
-            self.engine.tap(key, now, delta)
+            last_key, last_t = self.last_volabs
+            if now - last_t < ECHO_MS and key != last_key:
+                # ida e volta em menos de 150 ms não é gesto humano: é eco do fone sincronizando o volume
+                self.add_raw("VOLUME", "eco ignorado", "", self.volume.device_name, "mudança de volta logo após a anterior")
+                if not self.var_voltrig.get():
+                    self.vol_baseline = v
+                return
+            if now - last_t < ECHO_MS:
+                self.engine.extend(key, now, delta)  # 2ª notificação do mesmo toque
+            else:
+                self.engine.tap(key, now, delta)
+            self.last_volabs = (key, now)
         elif mute_changed:
             key = "VOLABS_MUTE"
             self.engine.tap(key, now)
         if key:
-            self.recent.append(RawRef(now, "Saída: " + self.volume.device_name, key, True))
+            self.recent.append(RawRef(now, self.output_short_name(), key, True))
         if self.var_voltrig.get():
             self.volume.set_level(self.vol_baseline)
             if mute_changed:
@@ -330,6 +390,10 @@ class App(tk.Tk):
                 score = (2 if r.key == g.key else 0) + (1 if r.is_hid else 0)
                 if score >= best_score:
                     best, best_score = r, score
+        if (best is None or best.device.startswith("(")) and self.volume and self.volume.is_headphone:
+            # Teclas convertidas pelo Windows a partir do Bluetooth não dizem a origem:
+            # atribui ao fone que está tocando o áudio agora.
+            return self.output_short_name()
         return best.device if best else "(não identificado)"
 
     def on_gesture(self, g: Gesture) -> None:

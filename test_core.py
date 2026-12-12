@@ -47,6 +47,16 @@ class GestureEngineTest(unittest.TestCase):
         self.assertEqual("VOLABS_UP.x3(0.06)", run(lambda e: (e.tap("VOLABS_UP", 0, 0.02), e.tap("VOLABS_UP", 150, 0.02),
                                                               e.tap("VOLABS_UP", 300, 0.02), e.tick(500), e.tick(800))))
 
+    def test_volume_echo_is_one_tap(self):
+        # o M10 dispara 2 notificações (~30-90 ms) para cada toque duplo
+        self.assertEqual("VOLABS_UP.x1(0.06)", run(lambda e: (e.tap("VOLABS_UP", 0, 0.06), e.extend("VOLABS_UP", 40, 0.0),
+                                                              e.tick(500))))
+
+    def test_extend_after_emit_is_new_tap(self):
+        self.assertEqual("VOLABS_UP.x1(0.06),VOLABS_UP.x1(0.06)",
+                         run(lambda e: (e.tap("VOLABS_UP", 0, 0.06), e.tick(500), e.extend("VOLABS_UP", 600, 0.06),
+                                        e.tick(1100))))
+
     def test_keys_independent(self):
         self.assertEqual("NEXT.x1,PREV.x1", run(lambda e: (e.feed("NEXT", True, 0), e.feed("NEXT", False, 50),
                                                            e.feed("PREV", True, 100), e.feed("PREV", False, 150), e.tick(1000))))

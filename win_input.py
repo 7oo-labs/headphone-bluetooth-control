@@ -240,6 +240,8 @@ class InputEvent:
     down: bool = False
     ours: bool = False
     suppressed: bool = False
+    injected: bool = False         # tecla gerada por software (ex.: o Windows convertendo o comando Bluetooth)
+    scan: int = 0
     detail: str = ""
     device: DeviceInfo | None = None
     handle: int = 0
@@ -322,7 +324,8 @@ class WinInput:
                     if k.flags & 0x10 and not ours:
                         detail += " injetado-por-software"
                     self.q.put(InputEvent("hook", key=name, down=w_param in (WM_KEYDOWN, WM_SYSKEYDOWN),
-                                          ours=ours, suppressed=suppress, detail=detail))
+                                          ours=ours, suppressed=suppress, injected=bool(k.flags & 0x10),
+                                          scan=k.scanCode, detail=detail))
                     if suppress:
                         return 1
         except Exception:  # noqa: BLE001
@@ -357,16 +360,69 @@ class WinInput:
             make = int.from_bytes(body[0:2], "little")
             flags = int.from_bytes(body[2:4], "little")
             vk = int.from_bytes(body[6:8], "little")
+            extra = int.from_bytes(body[12:16], "little")
             name = VK_NAMES.get(vk)
             if name:
                 self.q.put(InputEvent("raw_kbd", t=t, key=name, down=not (flags & 1), device=device_info(h_dev),
-                                      handle=h_dev, detail=f"make=0x{make:02X}"))
+                                      handle=h_dev, ours=extra == MARKER, injected=not h_dev, scan=make,
+                                      detail=f"make=0x{make:02X}"))
         elif header.dwType == 2:  # HID (consumer control / telefonia)
             sz = int.from_bytes(body[0:4], "little")
             count = int.from_bytes(body[4:8], "little")
             data = body[8:8 + sz * count]
             reports = [data[i * sz:(i + 1) * sz] for i in range(count)]
             self.q.put(InputEvent("raw_hid", t=t, device=device_info(h_dev), handle=h_dev, reports=reports))
+
+
+# --------------------------------------------------------------------------- programa em primeiro plano
+
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+_sig(user32.GetForegroundWindow, wt.HWND)
+_sig(user32.GetWindowThreadProcessId, wt.DWORD, wt.HWND, ctypes.POINTER(wt.DWORD))
+_sig(user32.GetWindowTextW, ctypes.c_int, wt.HWND, wt.LPWSTR, ctypes.c_int)
+_sig(kernel32.OpenProcess, wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
+_sig(kernel32.QueryFullProcessImageNameW, wt.BOOL, wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD))
+_sig(kernel32.CloseHandle, wt.BOOL, wt.HANDLE)
+_sig(advapi32.OpenProcessToken, wt.BOOL, wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE))
+_sig(advapi32.GetTokenInformation, wt.BOOL, wt.HANDLE, ctypes.c_int, wt.LPVOID, wt.DWORD, ctypes.POINTER(wt.DWORD))
+
+
+@dataclass
+class ForegroundApp:
+    exe: str            # ex.: chrome.exe  ("?" se o Windows não deixar ler)
+    title: str
+    elevated: bool      # rodando como administrador: o gancho de teclado não recebe teclas nesse caso
+
+    def __str__(self) -> str:
+        admin = " — COMO ADMINISTRADOR" if self.elevated else ""
+        return f"{self.exe} «{self.title[:60]}»{admin}"
+
+
+def foreground_app() -> ForegroundApp:
+    hwnd = user32.GetForegroundWindow()
+    title = ctypes.create_unicode_buffer(256)
+    user32.GetWindowTextW(hwnd, title, 256)
+    pid = wt.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    exe, elevated = "?", False
+    h = kernel32.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if h:
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            n = wt.DWORD(1024)
+            if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                exe = buf.value.rsplit("\\", 1)[-1]
+            tok = wt.HANDLE()
+            if advapi32.OpenProcessToken(h, 0x0008, ctypes.byref(tok)):  # TOKEN_QUERY
+                val, ret = wt.DWORD(), wt.DWORD()
+                if advapi32.GetTokenInformation(tok, 20, ctypes.byref(val), 4, ctypes.byref(ret)):  # TokenElevation
+                    elevated = bool(val.value)
+                kernel32.CloseHandle(tok)
+            elif ctypes.get_last_error() == 5:  # acesso negado ao token: quase sempre é processo elevado
+                elevated = True
+        finally:
+            kernel32.CloseHandle(h)
+    return ForegroundApp(exe, title.value, elevated)
 
 
 # --------------------------------------------------------------------------- saída: teclas e voz
@@ -497,6 +553,11 @@ class VolumeMonitor:
         self._vol = None
         self.device_id: str | None = None
         self.device_name = "?"
+        self.form_factor = -1
+
+    @property
+    def is_headphone(self) -> bool:
+        return self.form_factor in (3, 5)  # Headphones, Headset
 
     def default_id(self) -> str | None:
         try:
@@ -512,13 +573,17 @@ class VolumeMonitor:
             self._vol, self.device_id, self.device_name = None, None, "(sem saída de áudio)"
             return False
         self.device_id = dev.GetId()
+        self.device_name, self.form_factor = "?", -1
         try:
             ps = dev.OpenPropertyStore(0)
-            key = self._PK(GUID("{a45c254e-df1c-4efd-8020-67d146a850e0}"), 14)
-            pv = ps.GetValue(ctypes.byref(key))
+            pv = ps.GetValue(ctypes.byref(self._PK(GUID("{a45c254e-df1c-4efd-8020-67d146a850e0}"), 14)))
             self.device_name = ctypes.wstring_at(pv.p1) if pv.vt == 31 and pv.p1 else "?"
+            # PKEY_AudioEndpoint_FormFactor: 1 alto-falante, 3 fone de ouvido, 5 headset, 9 TV/monitor...
+            pv = ps.GetValue(ctypes.byref(self._PK(GUID("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e}"), 0)))
+            if pv.vt == 19:  # VT_UI4
+                self.form_factor = (pv.p1 or 0) & 0xFFFFFFFF
         except Exception:  # noqa: BLE001
-            self.device_name = "?"
+            pass
         unk = dev.Activate(ctypes.byref(self._IVol._iid_), 23, None)
         self._vol = unk.QueryInterface(self._IVol)
         return True
