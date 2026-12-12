@@ -1,0 +1,104 @@
+# Headphone Bluetooth Control
+
+Use os botões do seu fone de ouvido (Bluetooth ou com fio) para comandar o computador e conversar com assistentes
+de IA, sem precisar olhar para a tela.
+
+Cada fone manda comandos diferentes, e o app **aprende** o que o seu sabe fazer: um toque, dois, segurar, volume.
+Depois você decide o que cada gesto faz: falar um texto, abrir um programa, apertar um atalho, avisar um agente de IA.
+
+> **Estágio atual:** prova de conceito para Windows. Veja o [ROADMAP.md](ROADMAP.md) para os próximos passos
+> (visual acessível, "apertar para falar" com a IA, ouvir as respostas no fone).
+
+Feito em Python 3.13 + Tkinter. Roda com o Smart App Control do Windows ligado. Única dependência externa: `comtypes`.
+Licença [MIT](LICENSE).
+
+## Rodar
+
+Dois cliques em `iniciar.cmd`, ou:
+
+```powershell
+pythonw app.py
+```
+
+Primeira vez em outra máquina:
+
+```powershell
+python -m pip install comtypes
+```
+
+Testes do núcleo:
+
+```powershell
+python -m unittest -v test_core
+```
+
+## Arquivos
+
+| Arquivo | O que é |
+|---|---|
+| `core.py` | **Núcleo portável**: motor de gestos + regras. Não depende do SO. |
+| `win_input.py` | **Adaptador Windows**: gancho de teclado, Raw Input, volume, teclas, voz. |
+| `app.py` | Interface (Tkinter), ações, log e perfil. |
+| `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
+| `logs/` | Log CSV de cada sessão e perfis exportados. |
+| `csharp-legado/` | Primeira versão em C#. O Smart App Control bloqueia o .exe sem assinatura. |
+
+## Como descobrir o que o seu fone faz
+
+1. Abra o app sem marcar nenhuma captura (modo observação: o player continua funcionando).
+2. Aperte cada botão, um gesto por vez: 1x, 2x, 3x, segurar. Deixe uma pausa de 1 segundo entre os gestos.
+3. Veja os três painéis:
+   - **Eventos brutos**: o que chegou ao Windows e de qual dispositivo.
+     - `HOOK`: tecla de mídia vista pelo gancho de teclado (é o que dá prioridade ao app).
+     - `RAW-HID` / `RAW-KBD`: o mesmo evento, mas com o **nome do fone** (ex.: `A9 Pro (Bluetooth AVRCP)`).
+     - `VOLUME`: o volume mudou sem tecla. São os fones com *volume absoluto*.
+     - `APPCMD`: comando de app que nenhum programa tratou.
+   - **Gestos reconhecidos**: ex. `PLAY_PAUSE.x2`, com a ação executada.
+   - **Perfil do fone**: tabela de gestos por fone.
+4. **Exportar perfil** gera linhas prontas para o `mapeamento.txt`.
+
+### O que esperar
+
+- O fone **interpreta os próprios toques** no firmware. Num fone que faz "2 toques = próxima faixa", o Windows
+  recebe `NEXT`, não "play duas vezes". O perfil mostra o que cada fone realmente envia.
+- Num fone que manda `PLAY_PAUSE` a cada toque, os gestos 2x/3x/segurar são detectados pelo próprio app.
+- O botão de volume de muitos fones Bluetooth não gera tecla: ele muda o volume direto. Marque
+  **"Volume absoluto do fone vira gatilho"** para usá-lo como botão (o app desfaz a mudança de volume).
+- **Segurar para chamar o assistente / atender ligação** usa o perfil HFP (telefonia). O Windows trata isso
+  sozinho e quase nunca repassa aos apps.
+- **Fone P2**: depende do driver de áudio. O driver genérico "High Definition Audio" deste PC geralmente
+  não repassa o botão do fone com fio. Um fone USB-C costuma funcionar.
+
+## Modo captura (prioridade)
+
+Ao marcar **Capturar mídia**, o app intercepta play/pause/next/prev antes do player:
+- gesto com ação mapeada → só a ação executa;
+- gesto sem regra, ou com `pass` → o app repassa o comando ao player.
+
+Custo: o app espera a janela de multi-toque (padrão 400 ms) antes de repassar, para saber se o gesto foi 1x ou 2x.
+
+## mapeamento.txt
+
+```
+PLAY_PAUSE.x2    = say: toque duplo
+PLAY_PAUSE.hold  = hotkey: win+h                    # ditado por voz do Windows
+[A9 Pro] NEXT.x1 = post: http://localhost:8787/gesto
+VOLABS_UP.x2     = run: start https://claude.ai
+NEXT.x1          = pass && say: próxima
+```
+
+Ações: `pass`, `block`, `beep`, `say:`, `run:`, `hotkey:`, `post: URL | {json}`
+(variáveis `{gesture} {key} {taps} {device} {time}`). Use `&&` para encadear.
+
+## Arquitetura (pensando em Linux/Android)
+
+```
+[Adaptador de entrada por SO] -> GestureEngine.feed(tecla, down, t)
+        -> [GestureEngine] -> [RuleSet] -> [Ações]     (core.py: igual em qualquer SO)
+```
+
+| SO | Prioridade sobre o player | Identificar o fone | Volume absoluto |
+|----|---------------------------|--------------------|-----------------|
+| Windows | `WH_KEYBOARD_LL` | Raw Input + árvore de dispositivos | Core Audio |
+| Linux | `evdev` + `EVIOCGRAB` (ou MPRIS/D-Bus) | `/dev/input/by-id`, BlueZ | PipeWire/PulseAudio |
+| Android | `MediaSession` (`onMediaButtonEvent`) | `InputDevice` / BluetoothDevice | `AudioManager` |

@@ -1,0 +1,54 @@
+# Roteiro
+
+Objetivo: usar os botões de **qualquer fone** (Bluetooth ou com fio) para comandar o computador e conversar com
+assistentes de IA, **sem precisar olhar para a tela**. Acessível desde o início: texto ≥ 12pt, bom contraste,
+linguagem simples, sinais sonoros e respostas faladas.
+
+## Princípios
+
+1. **Não ficar preso a um fone.** Cada fone manda comandos diferentes, e o app *aprende* cada um.
+2. **Não ficar preso a um modelo de IA.** As ações são genéricas (atalho, comando, webhook, ganchos dos apps)
+   e funcionam com Claude, ChatGPT, Gemini ou um modelo local.
+3. **Nunca clicar às cegas.** Nada de gravar coordenadas do mouse. Sempre a forma mais confiável primeiro:
+   1. integração oficial do app (ganchos, linha de comando, API);
+   2. atalho de teclado;
+   3. botão encontrado **pelo nome**, via API de acessibilidade do Windows (UI Automation);
+   4. leitura da tela (OCR);
+   5. IA olhando a tela, de preferência local. Só como último recurso.
+
+   Antes de agir, confere se o programa certo está aberto. Se não estiver, avisa por voz em vez de clicar.
+4. **Sinais sonoros discretos** para cada estado (pronto, ouvindo, enviado, terminou, erro).
+
+## O que já sabemos (teste com o fone M10)
+
+| Gesto no fone | O que chega ao Windows |
+|---|---|
+| 1 toque | Play/pausa. Chega como tecla "injetada" pelo Windows, **só com o aperto, sem a soltura** |
+| 2 toques direito / esquerdo | Volume +6% / −6%. Volume absoluto, **sem tecla**, com notificação duplicada |
+| Segurar direito / esquerdo | Próxima / anterior (o próprio fone já interpreta o "segurar") |
+
+Com um player do YouTube aberto, o gancho de teclado deixou de receber os comandos, mas o Raw Input continuou
+recebendo. O app passa a usar o Raw Input como reserva e mostra qual programa estava em primeiro plano.
+
+## Etapas
+
+- [x] **0. POC**: captura, identificação do fone, gestos, mapeamento por arquivo.
+- [x] **1. Organização**: repositório público, licença MIT.
+- [ ] **2. Confiabilidade**: toques sem soltura, reserva via Raw Input, fone identificado pela saída de áudio,
+      filtro do volume duplicado, diagnóstico do programa em foco.
+- [ ] **3. Visual acessível**: 12pt+, "Meus fones" (um cartão por fone), assistente "Aprender um fone novo"
+      ("aperte uma vez… agora duas…"), "O que fazer quando…" com listas de escolha, log técnico em "Avançado".
+- [ ] **4. Conversa por voz (apertar para falar)**:
+  - toque no play → sinal sonoro → aciona o **ditado do próprio app em foco** (Claude Code, Codex, Antigravity…),
+    que transcreve melhor que o Windows;
+  - toque no play de novo → para o ditado e envia → sinal sonoro;
+  - regras por programa em foco: o mesmo botão faz play/pausa no YouTube e "falar" no assistente de IA.
+- [ ] **5. Ouvir a resposta sem olhar a tela**:
+  - Claude Code: gancho `Stop` / `Notification` avisa o app quando terminou (com o projeto de origem);
+    o app lê a última resposta e fala no fone;
+  - Codex: configuração `notify`, que roda um programa ao fim de cada resposta;
+  - outros apps: ler o texto pela API de acessibilidade;
+  - escolha de voz: Windows (offline), vozes neurais online ou modelo local.
+- [ ] **6. Em segundo plano**: ícone perto do relógio, iniciar com o Windows.
+- [ ] **7. IA local olhando a tela**: só para telas imprevistas (OCR + modelo de visão leve, ex. via Ollama).
+- [ ] **8. Outros sistemas**: Linux (evdev/MPRIS) e Android (MediaSession), reaproveitando o `core.py`.

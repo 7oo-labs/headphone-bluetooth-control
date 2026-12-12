@@ -1,0 +1,498 @@
+"""Headphone Bluetooth Control: captura e mapeamento dos botões do fone (Windows).
+
+Rodar:  pythonw app.py      (ou dois cliques em iniciar.cmd)
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+import urllib.request
+import winsound
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from tkinter import ttk
+
+from core import DEFAULT_BODY, DEFAULT_MAPPING, Gesture, GestureEngine, RuleSet, fill, now_ms, parse_actions
+from win_input import (MEDIA_KEYS, NAME_TO_VK, USAGES_WITH_VK, VOLUME_KEYS, InputEvent, Voice, VolumeMonitor,
+                       WinInput, send_hotkey, tap_key, usage_to_key)
+
+BASE = Path(__file__).resolve().parent
+MAP_PATH = BASE / "mapeamento.txt"
+LOG_DIR = BASE / "logs"
+
+
+@dataclass
+class RawRef:
+    t: int
+    device: str
+    key: str
+    is_hid: bool
+
+
+class App(tk.Tk):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title("Headphone Bluetooth Control — botões do fone")
+        self.events: queue.Queue[InputEvent] = queue.Queue()
+        self.engine = GestureEngine(self.on_gesture)
+        self.rules = RuleSet()
+        self.rules_mtime = 0.0
+        self.recent: list[RawRef] = []
+        self.last_usage: dict[int, int] = {}
+        self.profile: dict[str, str] = {}      # chave -> item da Treeview
+        self.profile_count: dict[str, int] = {}
+        self.status = {"hook": "?", "raw_input": "?", "volume": "?"}
+        self.last_vol_key_at = -100000
+        self.last_slow = 0
+        self.voice = Voice()
+
+        LOG_DIR.mkdir(exist_ok=True)
+        self.log_path = LOG_DIR / f"eventos_{datetime.now():%Y%m%d_%H%M%S}.csv"
+        self.log = open(self.log_path, "w", encoding="utf-8-sig", buffering=1)
+        self.log.write("data_hora;tipo;origem;tecla_gesto;estado;dispositivo;detalhes\n")
+
+        self._build_ui()
+        self.add_raw("SISTEMA", "início", "", "", f"log: {self.log_path}")
+
+        self.input = WinInput(self.events)
+        self.input.start()
+
+        self.volume: VolumeMonitor | None = None
+        try:
+            self.volume = VolumeMonitor()
+            self._bind_volume()
+        except Exception as ex:  # noqa: BLE001
+            self.status["volume"] = f"FALHOU ({ex})"
+            self.add_raw("SISTEMA", "volume", "", "", self.status["volume"])
+
+        self.load_mapping(first=True)
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        self.after(15, self.pump)
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        scale = self.winfo_fpixels("1i") / 96
+        self.geometry(f"{int(1280 * scale)}x{int(820 * scale)}")
+        style = ttk.Style(self)
+        style.configure("Treeview", rowheight=int(20 * scale))
+        style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
+
+        top = ttk.Frame(self, padding=6)
+        top.pack(side="top", fill="x")
+        row1 = ttk.Frame(top)
+        row1.pack(fill="x")
+        row2 = ttk.Frame(top)
+        row2.pack(fill="x", pady=(4, 0))
+
+        self.var_media = tk.BooleanVar(value=False)
+        self.var_vol = tk.BooleanVar(value=False)
+        self.var_voltrig = tk.BooleanVar(value=False)
+        self.var_beep = tk.BooleanVar(value=False)
+        ttk.Checkbutton(row1, text="Capturar mídia (play/pause, próxima, anterior): app tem prioridade",
+                        variable=self.var_media, command=self._sync_capture).pack(side="left", padx=4)
+        ttk.Checkbutton(row1, text="Capturar teclas de volume", variable=self.var_vol,
+                        command=self._sync_capture).pack(side="left", padx=4)
+        ttk.Checkbutton(row1, text="Volume absoluto do fone vira gatilho (reverte o volume)",
+                        variable=self.var_voltrig, command=self._sync_voltrig).pack(side="left", padx=4)
+        ttk.Checkbutton(row1, text="Bip a cada gesto", variable=self.var_beep).pack(side="left", padx=4)
+
+        ttk.Label(row2, text="Janela multi-toque (ms):").pack(side="left", padx=(4, 2))
+        self.var_tap = tk.IntVar(value=400)
+        ttk.Spinbox(row2, from_=150, to=1500, increment=50, width=6, textvariable=self.var_tap,
+                    command=self._sync_timing).pack(side="left")
+        ttk.Label(row2, text="Segurar a partir de (ms):").pack(side="left", padx=(12, 2))
+        self.var_hold = tk.IntVar(value=700)
+        ttk.Spinbox(row2, from_=300, to=3000, increment=50, width=6, textvariable=self.var_hold,
+                    command=self._sync_timing).pack(side="left")
+        for text, cmd in (("Editar mapeamento", self.edit_mapping), ("Recarregar", lambda: self.load_mapping(True)),
+                          ("Exportar perfil", self.export_profile), ("Abrir pasta de logs", lambda: os.startfile(LOG_DIR)),
+                          ("Limpar", self.clear)):
+            ttk.Button(row2, text=text, command=cmd).pack(side="left", padx=(8, 0))
+
+        help_text = ("Como descobrir o seu fone: deixe sem captura e aperte cada botão 1x, 2x, 3x e segurando, um gesto por vez, "
+                     "com uma pausa entre eles. 'Eventos brutos' mostra o que chegou ao Windows e de qual dispositivo; "
+                     "'Gestos' mostra o que o app entendeu e a ação executada. Depois use 'Exportar perfil' e 'Editar mapeamento'.")
+        tk.Label(self, text=help_text, bg="#f5f5f0", fg="#464646", justify="left", anchor="w",
+                 wraplength=int(1250 * scale), padx=8, pady=4).pack(side="top", fill="x")
+
+        self.status_var = tk.StringVar()
+        ttk.Label(self, textvariable=self.status_var, relief="sunken", anchor="w", padding=(6, 2)).pack(side="bottom", fill="x")
+
+        main = ttk.PanedWindow(self, orient="vertical")
+        main.pack(fill="both", expand=True, padx=4, pady=4)
+        self.tv_raw = self._table(main, "Eventos brutos (o que o Windows recebeu)",
+                                  [("Hora", 95), ("Origem", 75), ("Tecla / evento", 160), ("Estado", 65),
+                                   ("Dispositivo", 250), ("Detalhes", 600)], weight=3)
+        bottom = ttk.PanedWindow(main, orient="horizontal")
+        main.add(bottom, weight=2)
+        self.tv_gest = self._table(bottom, "Gestos reconhecidos",
+                                   [("Hora", 95), ("Gesto", 160), ("Dispositivo", 210), ("Ação", 330)], weight=3)
+        self.tv_prof = self._table(bottom, "Perfil do fone (o que cada fone sabe fazer)",
+                                   [("Dispositivo", 200), ("Gesto", 150), ("Vezes", 50), ("Último", 80), ("Mapeado para", 200)], weight=2)
+
+        colors = {"HOOK": "#1f4fd1", "RAW-HID": "#7a1fa2", "RAW-KBD": "#5a4fcf", "VOLUME": "#1e8a50",
+                  "APPCMD": "#d2691e", "REPLAY": "#888888", "POST": "#00796b"}
+        for tag, fg in colors.items():
+            self.tv_raw.tag_configure(tag, foreground=fg)
+        self.tv_raw.tag_configure("SISTEMA", background="#faf8e6")
+        self.tv_gest.tag_configure("mapped", foreground="#106b10")
+        self.tv_gest.tag_configure("unmapped", foreground="#666666")
+
+    def _table(self, parent: ttk.PanedWindow, title: str, cols: list[tuple[str, int]], weight: int) -> ttk.Treeview:
+        frame = ttk.Frame(parent)
+        parent.add(frame, weight=weight)
+        ttk.Label(frame, text=title, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(0, 2))
+        inner = ttk.Frame(frame)
+        inner.pack(fill="both", expand=True)
+        tv = ttk.Treeview(inner, columns=[c for c, _ in cols], show="headings")
+        for c, w in cols:
+            tv.heading(c, text=c, anchor="w")
+            tv.column(c, width=w, anchor="w", stretch=(c == cols[-1][0]))
+        sb = ttk.Scrollbar(inner, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        tv.pack(side="left", fill="both", expand=True)
+        return tv
+
+    def _sync_capture(self) -> None:
+        self.input.capture_media = self.var_media.get()
+        self.input.capture_volume = self.var_vol.get()
+        self.update_status()
+
+    def _sync_voltrig(self) -> None:
+        if self.volume:
+            self.vol_baseline = self.volume.level
+        self.update_status()
+
+    def _sync_timing(self) -> None:
+        try:
+            self.engine.tap_window_ms = int(self.var_tap.get())
+            self.engine.hold_ms = int(self.var_hold.get())
+        except (tk.TclError, ValueError):
+            pass
+
+    def clear(self) -> None:
+        for tv in (self.tv_raw, self.tv_gest, self.tv_prof):
+            tv.delete(*tv.get_children())
+        self.profile.clear()
+        self.profile_count.clear()
+
+    # ------------------------------------------------------------------ laço principal
+    def pump(self) -> None:
+        try:
+            self._sync_timing()
+            for _ in range(500):
+                try:
+                    ev = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                self.handle_event(ev)
+            now = now_ms()
+            self.poll_volume(now)
+            self.engine.tick(now)
+            if now - self.last_slow >= 2000:
+                self.last_slow = now
+                self.slow_tasks()
+        except Exception as ex:  # noqa: BLE001
+            self.add_raw("SISTEMA", "erro", "", "", f"{type(ex).__name__}: {ex}")
+        self.after(15, self.pump)
+
+    def slow_tasks(self) -> None:
+        if self.volume and self.volume.default_id() != self.volume.device_id:
+            self._bind_volume()  # trocou a saída de áudio (ex.: conectou outro fone)
+        try:
+            if MAP_PATH.exists() and MAP_PATH.stat().st_mtime != self.rules_mtime:
+                self.load_mapping(first=False)
+        except OSError:
+            pass
+        del self.recent[:-300]
+
+    # ------------------------------------------------------------------ eventos de entrada
+    def handle_event(self, ev: InputEvent) -> None:
+        if ev.kind == "status":
+            self.status[ev.key] = ev.detail
+            self.add_raw("SISTEMA", ev.key, "", "", ev.detail)
+            self.update_status()
+        elif ev.kind == "hook":
+            state = "down" if ev.down else "up"
+            if ev.ours:
+                self.add_raw("REPLAY", ev.key, state, "(gerado pelo app)", "repassado ao player/sistema")
+                return
+            detail = ev.detail + ("  BLOQUEADO (captura)" if ev.suppressed else "  seguiu para o player")
+            self.add_raw("HOOK", ev.key, state, "", detail)
+            if ev.key in VOLUME_KEYS:
+                self.last_vol_key_at = ev.t
+            self.engine.feed(ev.key, ev.down, ev.t)
+        elif ev.kind == "raw_kbd":
+            d = ev.device
+            self.recent.append(RawRef(ev.t, d.name, ev.key, False))
+            self.add_raw("RAW-KBD", ev.key, "down" if ev.down else "up", d.name, f"{ev.detail} | {d.chain}")
+        elif ev.kind == "raw_hid":
+            self.handle_hid(ev)
+        elif ev.kind == "appcmd":
+            self.add_raw("APPCMD", ev.key, "", "", "comando de app que nenhum programa tratou")
+
+    def handle_hid(self, ev: InputEvent) -> None:
+        d = ev.device
+        consumer = d.usage_page == 0x0C
+        for r in ev.reports:
+            hexs = r.hex("-").upper()
+            if not consumer:
+                self.recent.append(RawRef(ev.t, d.name, "", True))
+                self.add_raw("RAW-HID", "relatório", "", d.name, f"{hexs} | {d.hid} | {d.chain}")
+                continue
+            usage = (r[1] | (r[2] << 8)) if len(r) >= 3 else (r[1] if len(r) == 2 else -1)
+            key = usage_to_key(usage) if usage > 0 else "(soltou)"
+            self.recent.append(RawRef(ev.t, d.name, key if usage > 0 else "", True))
+            extra = f"  usage 0x{usage:03X}" if usage >= 0 else ""
+            self.add_raw("RAW-HID", key, "down" if usage > 0 else "up", d.name, f"bytes {hexs}{extra} | {d.hid} | {d.chain}")
+            # usages sem tecla virtual (Play, Pause, FF, Voice Command...) não chegam ao gancho: alimenta o motor aqui
+            if usage < 0:
+                continue
+            last = self.last_usage.get(ev.handle, 0)
+            if usage == last:
+                continue
+            if last > 0 and last not in USAGES_WITH_VK:
+                self.engine.feed(usage_to_key(last), False, ev.t)
+            if usage > 0 and usage not in USAGES_WITH_VK:
+                self.engine.feed(usage_to_key(usage), True, ev.t)
+            self.last_usage[ev.handle] = usage
+
+    # ------------------------------------------------------------------ volume absoluto (AVRCP)
+    def _bind_volume(self) -> None:
+        ok = self.volume.bind()
+        self.vol_last = self.volume.level
+        self.vol_muted = self.volume.muted
+        self.vol_baseline = self.vol_last
+        self.status["volume"] = f"{self.volume.device_name} {round(self.vol_last * 100)}%" if ok else "sem saída"
+        self.add_raw("SISTEMA", "saída de áudio", "", self.volume.device_name,
+                     "monitorando volume" if ok else "não foi possível monitorar")
+        self.update_status()
+
+    def poll_volume(self, now: int) -> None:
+        if not self.volume:
+            return
+        try:
+            v, muted = self.volume.level, self.volume.muted
+        except Exception:  # noqa: BLE001
+            return
+        delta = v - self.vol_last
+        mute_changed = muted != self.vol_muted
+        if abs(delta) < 0.001 and not mute_changed:
+            return
+        self.vol_last, self.vol_muted = v, muted
+        via_key = now - self.last_vol_key_at < 500
+        self.status["volume"] = f"{self.volume.device_name} {round(v * 100)}%"
+        self.update_status()
+        what = ("mudo ligado" if muted else "mudo desligado") if mute_changed else ("subiu" if delta > 0 else "desceu")
+        self.add_raw("VOLUME", what, f"{round(v * 100)}%", self.volume.device_name,
+                     "causado por tecla de volume" if via_key else "sem tecla: fone (AVRCP volume absoluto) ou slider do Windows")
+        if via_key:
+            self.vol_baseline = v
+            return
+        key = None
+        if abs(delta) >= 0.001:
+            key = "VOLABS_UP" if delta > 0 else "VOLABS_DOWN"
+            self.engine.tap(key, now, delta)
+        elif mute_changed:
+            key = "VOLABS_MUTE"
+            self.engine.tap(key, now)
+        if key:
+            self.recent.append(RawRef(now, "Saída: " + self.volume.device_name, key, True))
+        if self.var_voltrig.get():
+            self.volume.set_level(self.vol_baseline)
+            if mute_changed:
+                self.volume.set_mute(not muted)
+            self.vol_last, self.vol_muted = self.vol_baseline, (not muted if mute_changed else muted)
+        else:
+            self.vol_baseline = v
+
+    # ------------------------------------------------------------------ gestos -> ações
+    def is_captured(self, key: str) -> bool:
+        if key in MEDIA_KEYS:
+            return self.var_media.get()
+        if key in VOLUME_KEYS:
+            return self.var_vol.get()
+        if key.startswith("VOLABS"):
+            return self.var_voltrig.get()
+        return False
+
+    def gesture_device(self, g: Gesture) -> str:
+        best, best_score = None, -1
+        for r in self.recent:
+            if g.start - 300 <= r.t <= g.end + 300:
+                score = (2 if r.key == g.key else 0) + (1 if r.is_hid else 0)
+                if score >= best_score:
+                    best, best_score = r, score
+        return best.device if best else "(não identificado)"
+
+    def on_gesture(self, g: Gesture) -> None:
+        device = self.gesture_device(g)
+        rule = self.rules.find(g.name, device)
+        done, pass_through = self.run_actions(rule, g, device)
+        captured = self.is_captured(g.key)
+        if captured and pass_through:
+            self.replay(g)
+            done += "  → repassado ao player"
+        elif not captured and not g.key.startswith(("VOLABS", "HID_")):
+            done += "  (player também recebeu: sem captura)"
+        if self.var_beep.get():
+            winsound.MessageBeep(winsound.MB_ICONASTERISK)
+
+        self.tv_gest.insert("", 0, values=(self.stamp(), g.name, device, done), tags=("mapped" if rule else "unmapped",))
+        self._trim(self.tv_gest, 1000)
+        self.write_log("GESTO", "", g.name, f"{g.taps} toque(s)", device, done)
+
+        pkey = f"{device}|{g.name}"
+        self.profile_count[pkey] = self.profile_count.get(pkey, 0) + 1
+        values = (device, g.name, self.profile_count[pkey], datetime.now().strftime("%H:%M:%S"), rule.action if rule else "—")
+        if pkey in self.profile:
+            self.tv_prof.item(self.profile[pkey], values=values)
+        else:
+            self.profile[pkey] = self.tv_prof.insert("", "end", values=values)
+
+    def run_actions(self, rule, g: Gesture, device: str) -> tuple[str, bool]:
+        if rule is None:
+            return "(sem mapeamento)", True
+        done, pass_through = [], False
+        for kind, arg in parse_actions(rule.action):
+            try:
+                if kind == "pass":
+                    pass_through = True
+                    done.append("pass")
+                elif kind == "block":
+                    done.append("block")
+                elif kind == "beep":
+                    winsound.MessageBeep(winsound.MB_OK)
+                    done.append("beep")
+                elif kind == "say":
+                    self.voice.say(fill(arg, g, device))
+                    done.append(f'say "{arg}"')
+                elif kind == "run":
+                    subprocess.Popen(fill(arg, g, device), shell=True, creationflags=subprocess.CREATE_NO_WINDOW)
+                    done.append(f"run {arg}")
+                elif kind == "hotkey":
+                    send_hotkey(arg)
+                    done.append(f"hotkey {arg}")
+                elif kind == "post":
+                    self.post(arg, g, device)
+                    done.append("post " + arg.split("|")[0].strip())
+                else:
+                    done.append(f"ação desconhecida: {kind}")
+            except Exception as ex:  # noqa: BLE001
+                done.append(f"{kind} ERRO: {ex}")
+        return ", ".join(done), pass_through
+
+    def replay(self, g: Gesture) -> None:
+        vk = NAME_TO_VK.get(g.key)
+        if vk:
+            tap_key(vk, g.taps)
+        elif g.key.startswith("VOLABS") and self.volume and g.vol_delta:
+            self.vol_baseline = max(0.0, min(1.0, self.vol_baseline + g.vol_delta))
+            self.volume.set_level(self.vol_baseline)
+            self.vol_last = self.vol_baseline
+
+    def post(self, arg: str, g: Gesture, device: str) -> None:
+        url, _, body = (p.strip() for p in arg.partition("|"))
+        data = fill(body or DEFAULT_BODY, g, device, as_json=True).encode("utf-8")
+
+        def work() -> None:
+            try:
+                req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    res = f"OK {resp.status} " + resp.read(150).decode("utf-8", "replace")
+            except Exception as ex:  # noqa: BLE001
+                res = f"ERRO {ex}"
+            self.events.put(InputEvent("status", key="post", detail=f"{url} → {res}"))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    # ------------------------------------------------------------------ mapeamento / perfil
+    def edit_mapping(self) -> None:
+        self.ensure_map()
+        subprocess.Popen(["notepad.exe", str(MAP_PATH)])
+
+    def ensure_map(self) -> None:
+        if not MAP_PATH.exists():
+            MAP_PATH.write_text(DEFAULT_MAPPING, encoding="utf-8")
+
+    def load_mapping(self, first: bool) -> None:
+        try:
+            self.ensure_map()
+            self.rules = RuleSet.parse(MAP_PATH.read_text(encoding="utf-8-sig").splitlines())
+            self.rules_mtime = MAP_PATH.stat().st_mtime
+            msg = f"{len(self.rules.rules)} regra(s) carregada(s)"
+            if self.rules.errors:
+                msg += " | ERROS: " + "; ".join(self.rules.errors)
+            self.add_raw("SISTEMA", "mapeamento", "", "", msg + ("" if first else " (arquivo alterado)"))
+        except Exception as ex:  # noqa: BLE001
+            self.add_raw("SISTEMA", "mapeamento", "", "", f"ERRO: {ex}")
+        self.update_status()
+
+    def export_profile(self) -> None:
+        lines = [f"# Perfil gerado em {datetime.now():%d/%m/%Y %H:%M}",
+                 "# Gestos que cada dispositivo produziu. Copie as linhas para o mapeamento.txt e complete a ação.", ""]
+        by_dev: dict[str, list[tuple]] = {}
+        for iid in self.tv_prof.get_children():
+            vals = self.tv_prof.item(iid, "values")
+            by_dev.setdefault(vals[0], []).append(vals)
+        for dev, rows in by_dev.items():
+            filt = dev.replace(" (Bluetooth AVRCP)", "").replace("Saída: ", "")
+            lines.append(f"# ---- {dev}")
+            for _, gesture, count, _, action in sorted(rows, key=lambda r: r[1]):
+                lines.append(f"[{filt}] {gesture} = {'' if action == '—' else action}      # visto {count}x")
+            lines.append("")
+        path = LOG_DIR / f"perfil_{datetime.now():%Y%m%d_%H%M%S}.txt"
+        path.write_text("\n".join(lines), encoding="utf-8-sig")
+        subprocess.Popen(["notepad.exe", str(path)])
+
+    # ------------------------------------------------------------------ utilidades
+    @staticmethod
+    def stamp() -> str:
+        return datetime.now().strftime("%H:%M:%S.%f")[:-3]
+
+    @staticmethod
+    def _trim(tv: ttk.Treeview, maximum: int) -> None:
+        children = tv.get_children()
+        if len(children) > maximum:
+            tv.delete(*children[maximum:])
+
+    def add_raw(self, origin: str, key: str, state: str, device: str, details: str) -> None:
+        self.tv_raw.insert("", 0, values=(self.stamp(), origin, key, state, device, details), tags=(origin,))
+        self._trim(self.tv_raw, 2000)
+        self.write_log("EVENTO", origin, key, state, device, details)
+
+    def write_log(self, *cols: str) -> None:
+        clean = [str(c or "").replace(";", ",").replace("\r", " ").replace("\n", " ") for c in cols]
+        self.log.write(f"{datetime.now():%Y-%m-%d %H:%M:%S.%f}"[:-3] + ";" + ";".join(clean) + "\n")
+
+    def update_status(self) -> None:
+        capturing = self.var_media.get() or self.var_vol.get() or self.var_voltrig.get()
+        mode = "CAPTURA (app tem prioridade)" if capturing else "OBSERVAÇÃO (player também recebe)"
+        errs = f" ({len(self.rules.errors)} erro(s))" if self.rules.errors else ""
+        self.status_var.set(f"Modo: {mode}   |   Gancho de teclado: {self.status['hook']}   |   Raw Input: "
+                            f"{self.status['raw_input']}   |   Saída de áudio: {self.status['volume']}   |   "
+                            f"Mapeamento: {len(self.rules.rules)} regra(s){errs}")
+
+    def on_close(self) -> None:
+        self.input.stop()
+        self.log.close()
+        self.destroy()
+
+
+def main() -> None:
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:  # noqa: BLE001
+        pass
+    App().mainloop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

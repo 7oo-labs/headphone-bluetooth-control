@@ -1,0 +1,19 @@
+# Dados pessoais gerados pelo app (caminhos do PC, nomes dos fones, regras pessoais)
+logs/
+mapeamento.txt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Binários (o Smart App Control bloqueia .exe sem assinatura de qualquer forma)
+*.exe
+*.dll
+
+# Editores / sistema
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
