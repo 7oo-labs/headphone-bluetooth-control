@@ -100,6 +100,7 @@ class Ditado:
         self.sons = sons
         self._fila: queue.Queue = queue.Queue()
         self._gravando_em = None  # janela onde o ditado foi ligado
+        self._texto_inicial = ""  # o que já estava no campo antes de começar a falar
         threading.Thread(target=self._trabalhar, daemon=True, name="ditado").start()
 
     def alternar(self, enviar: bool = True) -> None:
@@ -141,21 +142,24 @@ class Ditado:
                     uia.alternar(mic)
                 self._gravando_em = None
                 return "ditado cancelado"
+            self._texto_inicial = uia.texto(uia.campo(janela)).strip()
             uia.alternar(mic)
             self._esperar(lambda: uia.estado(mic) == 1, 3.0, "o ditado não ligou")
             self._gravando_em = janela
             self._som("ouvindo")
             return "ditado ligado: pode falar"
 
-        # estava gravando: desliga, espera o texto e envia
+        # estava gravando: desliga, espera o texto parar de mudar e envia.
+        # O Claude escreve enquanto você fala, então compara com o campo de ANTES de começar.
         campo = uia.campo(janela)
-        antes = uia.texto(campo).strip()
+        if campo is None:
+            raise ErroDitado("não achei o campo de mensagem")
         uia.alternar(mic)
         self._gravando_em = None
-        texto = self._esperar_texto(uia, campo, antes)
-        if not texto or texto == antes:
+        texto = self._esperar_texto(uia, campo)
+        if not texto or texto == self._texto_inicial:
             self._som("aviso")
-            return "ditado desligado: nenhum texto chegou"
+            return f"ditado desligado: nenhum texto novo (campo com {len(texto)} letras)"
         if not enviar:
             return "ditado desligado: texto no campo, sem enviar"
         como = uia.enviar(janela, campo)
@@ -172,15 +176,15 @@ class Ditado:
         raise ErroDitado(erro)
 
     @staticmethod
-    def _esperar_texto(uia: _UIA, campo, antes: str, limite: float = 12.0) -> str:
-        """A transcrição chega alguns instantes depois de parar: espera o texto mudar e ficar parado."""
+    def _esperar_texto(uia: _UIA, campo, parado: float = 1.0, limite: float = 10.0) -> str:
+        """Depois de parar, o fim da frase ainda pode chegar: espera o texto ficar 1 s sem mudar."""
         fim = time.monotonic() + limite
-        ultimo, parado_desde = antes, time.monotonic()
+        ultimo, parado_desde = uia.texto(campo).strip(), time.monotonic()
         while time.monotonic() < fim:
+            time.sleep(0.15)
             atual = uia.texto(campo).strip()
             if atual != ultimo:
                 ultimo, parado_desde = atual, time.monotonic()
-            elif ultimo != antes and time.monotonic() - parado_desde > 0.8:
-                return ultimo
-            time.sleep(0.15)
+            elif time.monotonic() - parado_desde >= parado:
+                break
         return ultimo
