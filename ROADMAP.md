@@ -41,7 +41,9 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
       programa em foco. *Falta confirmar com o M10 de verdade.*
 - [ ] **3. Visual acessível**: 12pt+, "Meus fones" (um cartão por fone), assistente "Aprender um fone novo"
       ("aperte uma vez… agora duas…"), "O que fazer quando…" com listas de escolha, log técnico em "Avançado".
-- [ ] **4. Conversa por voz (apertar para falar)**:
+- [~] **4. Conversa por voz (apertar para falar)**: feito para o app do Claude (`ditado.py`, botão de ditado
+  acionado por UI Automation; regras `{programa}`). Falta: Codex e Antigravity (o Antigravity tem os botões
+  "Record voice memo" e "Start Voice mode"), e anunciar para qual conversa a mensagem vai.
   - toque no play → sinal sonoro → aciona o **ditado do próprio app em foco** (Claude Code, Codex, Antigravity…),
     que transcreve melhor que o Windows;
   - toque no play de novo → para o ditado e envia → sinal sonoro;
@@ -52,7 +54,13 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [ ] Codex: o `notify` já é usado pelo próprio app do Codex (só aceita um programa). O script já entende o
     formato do Codex; falta um "repassador" que chame os dois;
   - outros apps: ler o texto pela API de acessibilidade;
-  - escolha de voz: Windows (offline), vozes neurais online ou modelo local.
+  - [x] escolha de voz: Windows (offline) ou 5 vozes naturais (online), velocidade ajustável, troca pelo fone;
+  - [ ] voz natural local (ex. Piper), para quem não quer enviar o texto à internet;
+  - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
 - [ ] **6. Em segundo plano**: ícone perto do relógio, iniciar com o Windows.
+- [ ] **6b. Outros controles, com ou sem fone**:
+  - modo "sem fone": as mesmas ações por teclado ou outro controle, e a leitura pelas caixas de som;
+  - controles de jogo (Xbox e similares, via XInput) e joysticks genéricos (via Raw Input/HID), com os mesmos
+    gestos (1x, 2x, segurar) e as mesmas ações.
 - [ ] **7. IA local olhando a tela**: só para telas imprevistas (OCR + modelo de visão leve, ex. via Ollama).
 - [ ] **8. Outros sistemas**: Linux (evdev/MPRIS) e Android (MediaSession), reaproveitando o `core.py`.

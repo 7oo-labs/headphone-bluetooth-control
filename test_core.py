@@ -79,6 +79,17 @@ class RuleSetTest(unittest.TestCase):
     def test_generic(self):
         self.assertEqual("say: toque duplo", self.rs.find("PLAY_PAUSE.x2", "M10 (Bluetooth AVRCP)").action)
 
+    def test_regra_por_programa_em_foco(self):
+        rs = RuleSet.parse(["PLAY_PAUSE.x1 = pass", "{claude} PLAY_PAUSE.x1 = ditado",
+                            "[M10] PLAY_PAUSE.x1 = beep", "[M10] {code} PLAY_PAUSE.x1 = block", "{x} = errado", "{y"])
+        self.assertEqual("ditado", rs.find("PLAY_PAUSE.x1", "M10", "claude.exe").action)
+        self.assertEqual("ditado", rs.find("PLAY_PAUSE.x1", None, "Claude.exe").action)
+        self.assertEqual("block", rs.find("PLAY_PAUSE.x1", "M10", "code.exe").action)
+        self.assertEqual("beep", rs.find("PLAY_PAUSE.x1", "M10", "chrome.exe").action)
+        self.assertEqual("pass", rs.find("PLAY_PAUSE.x1", "outro", "chrome.exe").action)
+        self.assertEqual("pass", rs.find("PLAY_PAUSE.x1", "outro").action)
+        self.assertEqual(2, len(rs.errors))
+
     def test_device_specific_wins(self):
         self.assertEqual("beep", self.rs.find("play_pause.x2", "A9 Pro (Bluetooth AVRCP)").action)
 

@@ -1,0 +1,186 @@
+"""Apertar para falar: liga e desliga o ditado do próprio programa em foco, sem mouse.
+
+Usa a API de acessibilidade do Windows (UI Automation): acha o botão de ditado pelo nome e o aciona,
+do mesmo jeito que um leitor de tela faria. Nunca clica em coordenadas.
+
+1º toque: liga o ditado do app (sinal "ouvindo").
+2º toque: desliga, espera o texto aparecer no campo e envia (sinal "enviado").
+"""
+from __future__ import annotations
+
+import ctypes
+import queue
+import threading
+import time
+from typing import Callable
+
+# Importar aqui, na thread principal: o comtypes inicializa o COM na thread que o importa primeiro.
+import comtypes  # noqa: F401
+import comtypes.client  # noqa: F401
+
+# Nomes que o botão de ditado pode ter (o Claude muda o nome enquanto grava: "Parar ditado").
+NOMES_MICROFONE = ("pressione e segure para gravar", "parar ditado", "press and hold to record", "stop dictation",
+                   "dictate", "ditado", "voice input", "record voice")
+NOMES_ENVIAR = ("enviar mensagem", "enviar", "send message", "send")
+NOMES_CAMPO = ("prompt", "mensagem", "message", "reply")
+
+
+class ErroDitado(Exception):
+    pass
+
+
+class _UIA:
+    def __init__(self) -> None:
+        import comtypes
+        import comtypes.client
+        comtypes.CoInitializeEx(comtypes.COINIT_APARTMENTTHREADED)
+        comtypes.client.GetModule("UIAutomationCore.dll")
+        from comtypes.gen import UIAutomationClient as U
+        self.U = U
+        self.uia = comtypes.client.CreateObject(U.CUIAutomation, interface=U.IUIAutomation)
+
+    def janela_em_foco(self):
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        if not hwnd:
+            raise ErroDitado("nenhuma janela em foco")
+        return self.uia.ElementFromHandle(hwnd)
+
+    def procurar(self, raiz, tipo, nomes, padrao=None):
+        U = self.U
+        cond = self.uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, tipo)
+        achados = raiz.FindAll(U.TreeScope_Descendants, cond)
+        for i in range(achados.Length):
+            e = achados.GetElement(i)
+            nome = (e.CurrentName or "").strip().lower()
+            if nome in nomes or any(nome.startswith(n) for n in nomes):
+                if padrao is None or e.GetCurrentPattern(padrao):
+                    return e
+        return None
+
+    def microfone(self, janela):
+        U = self.U
+        return self.procurar(janela, U.UIA_ButtonControlTypeId, NOMES_MICROFONE, U.UIA_TogglePatternId)
+
+    def estado(self, botao) -> int:
+        U = self.U
+        return botao.GetCurrentPattern(U.UIA_TogglePatternId).QueryInterface(U.IUIAutomationTogglePattern).CurrentToggleState
+
+    def alternar(self, botao) -> None:
+        U = self.U
+        botao.GetCurrentPattern(U.UIA_TogglePatternId).QueryInterface(U.IUIAutomationTogglePattern).Toggle()
+
+    def campo(self, janela):
+        U = self.U
+        return self.procurar(janela, U.UIA_EditControlTypeId, NOMES_CAMPO)
+
+    def texto(self, campo) -> str:
+        U = self.U
+        vp = campo.GetCurrentPattern(U.UIA_ValuePatternId) if campo else None
+        return vp.QueryInterface(U.IUIAutomationValuePattern).CurrentValue if vp else ""
+
+    def enviar(self, janela, campo) -> str:
+        U = self.U
+        b = self.procurar(janela, U.UIA_ButtonControlTypeId, NOMES_ENVIAR, U.UIA_InvokePatternId)
+        if b and b.CurrentIsEnabled:
+            b.GetCurrentPattern(U.UIA_InvokePatternId).QueryInterface(U.IUIAutomationInvokePattern).Invoke()
+            return "botão enviar"
+        if campo is None:
+            raise ErroDitado("não achei o campo de mensagem")
+        campo.SetFocus()
+        from win_input import send_hotkey
+        send_hotkey("enter")
+        return "Enter"
+
+
+class Ditado:
+    """Roda numa thread própria (UI Automation é lento e não pode travar a tela)."""
+
+    def __init__(self, avisar: Callable[[str], None], sons: bool = True) -> None:
+        self.avisar = avisar
+        self.sons = sons
+        self._fila: queue.Queue = queue.Queue()
+        self._gravando_em = None  # janela onde o ditado foi ligado
+        threading.Thread(target=self._trabalhar, daemon=True, name="ditado").start()
+
+    def alternar(self, enviar: bool = True) -> None:
+        self._fila.put(("alternar", enviar))
+
+    def cancelar(self) -> None:
+        self._fila.put(("cancelar", False))
+
+    # ------------------------------------------------------------------
+    def _som(self, nome: str) -> None:
+        if self.sons:
+            import sons
+            sons.tocar(nome)
+
+    def _trabalhar(self) -> None:
+        uia = _UIA()
+        while True:
+            cmd, enviar = self._fila.get()
+            try:
+                self.avisar(self._executar(uia, cmd, enviar))
+            except ErroDitado as ex:
+                self._gravando_em = None
+                self._som("aviso")
+                self.avisar(f"ditado: {ex}")
+            except Exception as ex:  # noqa: BLE001
+                self._gravando_em = None
+                self.avisar(f"ditado ERRO: {ex}")
+
+    def _executar(self, uia: _UIA, cmd: str, enviar: bool) -> str:
+        janela = self._gravando_em or uia.janela_em_foco()
+        mic = uia.microfone(janela)
+        if mic is None:
+            raise ErroDitado("não achei o botão de ditado neste programa")
+        gravando = uia.estado(mic) == 1
+
+        if cmd == "cancelar" or not gravando:
+            if cmd == "cancelar":
+                if gravando:
+                    uia.alternar(mic)
+                self._gravando_em = None
+                return "ditado cancelado"
+            uia.alternar(mic)
+            self._esperar(lambda: uia.estado(mic) == 1, 3.0, "o ditado não ligou")
+            self._gravando_em = janela
+            self._som("ouvindo")
+            return "ditado ligado: pode falar"
+
+        # estava gravando: desliga, espera o texto e envia
+        campo = uia.campo(janela)
+        antes = uia.texto(campo).strip()
+        uia.alternar(mic)
+        self._gravando_em = None
+        texto = self._esperar_texto(uia, campo, antes)
+        if not texto or texto == antes:
+            self._som("aviso")
+            return "ditado desligado: nenhum texto chegou"
+        if not enviar:
+            return "ditado desligado: texto no campo, sem enviar"
+        como = uia.enviar(janela, campo)
+        self._som("enviado")
+        return f"enviado ({como}): {len(texto)} letras"
+
+    @staticmethod
+    def _esperar(cond: Callable[[], bool], segundos: float, erro: str) -> None:
+        fim = time.monotonic() + segundos
+        while time.monotonic() < fim:
+            if cond():
+                return
+            time.sleep(0.1)
+        raise ErroDitado(erro)
+
+    @staticmethod
+    def _esperar_texto(uia: _UIA, campo, antes: str, limite: float = 12.0) -> str:
+        """A transcrição chega alguns instantes depois de parar: espera o texto mudar e ficar parado."""
+        fim = time.monotonic() + limite
+        ultimo, parado_desde = antes, time.monotonic()
+        while time.monotonic() < fim:
+            atual = uia.texto(campo).strip()
+            if atual != ultimo:
+                ultimo, parado_desde = atual, time.monotonic()
+            elif ultimo != antes and time.monotonic() - parado_desde > 0.8:
+                return ultimo
+            time.sleep(0.15)
+        return ultimo

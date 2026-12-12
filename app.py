@@ -23,6 +23,7 @@ from core import DEFAULT_BODY, DEFAULT_MAPPING, Gesture, GestureEngine, RuleSet,
 from win_input import (MEDIA_KEYS, NAME_TO_VK, USAGES_WITH_VK, VOLUME_KEYS, InputEvent, Voice, VolumeMonitor,
                        foreground_app, send_hotkey, tap_key, usage_to_key)
 from input_service import InputServiceClient
+from ditado import Ditado
 import fala
 
 ECHO_MS = 150        # notificações repetidas do mesmo comando chegam dentro desse intervalo
@@ -60,6 +61,7 @@ class App(tk.Tk):
         self.last_volabs = ("", -100000)           # (gesto de volume, horário) para filtrar o eco
         self.last_slow = 0
         self.voice = Voice()
+        self.ditado = Ditado(lambda s: self.events.put(InputEvent("status", key="ditado", detail=s)))
 
         LOG_DIR.mkdir(exist_ok=True)
         self.log_path = LOG_DIR / f"eventos_{datetime.now():%Y%m%d_%H%M%S}.csv"
@@ -399,7 +401,11 @@ class App(tk.Tk):
 
     def on_gesture(self, g: Gesture) -> None:
         device = self.gesture_device(g)
-        rule = self.rules.find(g.name, device)
+        try:
+            programa = foreground_app().exe
+        except Exception:  # noqa: BLE001
+            programa = ""
+        rule = self.rules.find(g.name, device, programa)
         if g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
             # Enquanto o app lê uma resposta, um toque no play só faz calar a leitura.
             fala.parar()
@@ -455,6 +461,13 @@ class App(tk.Tk):
                     done.append("post " + arg.split("|")[0].strip())
                 elif kind == "fala":
                     done.append(self.comando_fala(arg.strip().lower()))
+                elif kind == "ditado":
+                    opcao = arg.strip().lower()
+                    if opcao == "cancelar":
+                        self.ditado.cancelar()
+                    else:
+                        self.ditado.alternar(enviar=opcao != "sem enviar")
+                    done.append(f"ditado {opcao or 'alternar'}")
                 else:
                     done.append(f"ação desconhecida: {kind}")
             except Exception as ex:  # noqa: BLE001
@@ -590,7 +603,12 @@ def main() -> None:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except Exception:  # noqa: BLE001
         pass
-    App().mainloop()
+    app = App()
+    if "--capturar" in sys.argv:
+        # Prioridade sobre o player desde o início (necessário para "apertar para falar").
+        app.var_media.set(True)
+        app.after(500, app._sync_capture)
+    app.mainloop()
 
 
 if __name__ == "__main__":

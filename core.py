@@ -119,6 +119,7 @@ class Rule:
     gesture: str
     action: str
     line: int
+    app: Optional[str] = None  # {programa} em foco, ex.: {claude}
 
 
 class RuleSet:
@@ -133,32 +134,43 @@ class RuleSet:
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
-            device = None
-            if line.startswith("["):
-                end = line.find("]")
+            device = app = None
+            erro = None
+            while line[:1] in ("[", "{"):
+                fecha = "]" if line[0] == "[" else "}"
+                end = line.find(fecha)
                 if end < 0:
-                    rs.errors.append(f"linha {n}: falta ]")
-                    continue
-                device = line[1:end].strip()
+                    erro = f"linha {n}: falta {fecha}"
+                    break
+                if fecha == "]":
+                    device = line[1:end].strip()
+                else:
+                    app = line[1:end].strip()
                 line = line[end + 1:].strip()
+            if erro:
+                rs.errors.append(erro)
+                continue
             if "=" not in line or line.index("=") == 0:
                 rs.errors.append(f"linha {n}: falta =")
                 continue
             gesture, action = line.split("=", 1)
-            rs.rules.append(Rule(device, gesture.strip(), action.strip(), n))
+            rs.rules.append(Rule(device, gesture.strip(), action.strip(), n, app))
         return rs
 
-    def find(self, gesture: str, device: Optional[str]) -> Optional[Rule]:
-        """Regra específica do fone tem prioridade sobre a genérica."""
-        generic = None
+    def find(self, gesture: str, device: Optional[str], app: Optional[str] = None) -> Optional[Rule]:
+        """A regra mais específica vence: programa em foco vale mais que fone, que vale mais que a genérica."""
+        best, best_score = None, -1
         for r in self.rules:
             if r.gesture.lower() != gesture.lower():
                 continue
-            if r.device is None:
-                generic = generic or r
-            elif device and r.device.lower() in device.lower():
-                return r
-        return generic
+            if r.app and not (app and r.app.lower() in app.lower()):
+                continue
+            if r.device and not (device and r.device.lower() in device.lower()):
+                continue
+            score = (2 if r.app else 0) + (1 if r.device else 0)
+            if score > best_score:
+                best, best_score = r, score
+        return best
 
 
 def parse_actions(text: str) -> list[tuple[str, str]]:
@@ -201,6 +213,8 @@ DEFAULT_MAPPING = """\
 #  GESTO:  x1, x2, x3 (qualquer número), hold (segurar), x1+hold (toca e segura)
 #
 #  [Fone] filtra por parte do nome do dispositivo, ex.:  [A9 Pro] PLAY_PAUSE.x2 = ...
+#  {programa} vale só quando esse programa está em primeiro plano, ex.:  {claude} PLAY_PAUSE.x1 = ditado
+#  (dá para juntar os dois: [M10] {claude} ...). A regra mais específica vence.
 #
 #  AÇÕES:
 #     pass                 deixa o comando seguir para o player (só faz diferença no modo captura)
@@ -216,6 +230,9 @@ DEFAULT_MAPPING = """\
 #     fala: ligar | curta | desligar   lê a resposta toda / só avisa que terminou / fica em silêncio
 #     fala: trocar voz     passa para a próxima voz da lista (anuncia o nome)
 #     fala: mais rápido | mais devagar  muda a velocidade da leitura em 10%
+#     ditado               apertar para falar: 1º toque liga o ditado do programa em foco, 2º toque envia
+#     ditado: sem enviar   igual, mas deixa o texto no campo para você revisar
+#     ditado: cancelar     desliga o ditado sem enviar
 #
 #  Sem regra para o gesto: no modo captura o comando é repassado ao player (igual a 'pass').
 # ----------------------------------------------------------------------------
@@ -226,6 +243,9 @@ PLAY_PAUSE.x3   = say: toque triplo
 PLAY_PAUSE.hold = say: segurou
 NEXT.x1         = pass && say: próxima
 PREV.x1         = pass && say: anterior
+
+# Com o Claude na frente, o play vira "apertar para falar" (nos outros programas continua play/pausa)
+{claude} PLAY_PAUSE.x1 = ditado
 
 # Exemplos (tire o # para ativar):
 # PLAY_PAUSE.hold = hotkey: win+h                         # abre o ditado por voz do Windows

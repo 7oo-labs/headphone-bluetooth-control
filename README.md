@@ -44,11 +44,27 @@ python -m unittest -v test_core
 | `fala.py` | **Narrador**: fila de mensagens faladas no fone, com parar/repetir/modos. |
 | `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
 | `vozes.py` | As vozes do narrador (Windows e vozes naturais), com velocidade e interrupção. |
+| `ditado.py` | Apertar para falar: liga/desliga o ditado do programa em foco e envia, pela acessibilidade. |
 | `amostras_de_voz.py` | Toca amostras para escolher a voz e a velocidade. |
 | `gancho_claude.py` | Chamado pelo Claude Code quando uma resposta termina ou ele precisa de você. |
 | `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
 | `logs/` | Log CSV de cada sessão e perfis exportados. |
 | `csharp-legado/` | Primeira versão em C#. O Smart App Control bloqueia o .exe sem assinatura. |
+
+## Falar com a IA pelo fone (apertar para falar)
+
+Com o app aberto (pelo `iniciar.cmd`, que já liga a captura) e a janela do Claude na frente:
+
+1. **Um toque no play**: toca um sinal curto e o ditado do próprio Claude liga. Fale.
+2. **Outro toque no play**: o ditado desliga, o app espera o texto aparecer no campo e envia. Toca um sinal de
+   "enviado". Se nenhum texto chegar, toca o sinal de aviso e nada é enviado.
+3. Se o Claude estiver lendo uma resposta, o toque no play só cala a leitura.
+
+Nos outros programas, o play continua sendo play/pausa. A regra é `{claude} PLAY_PAUSE.x1 = ditado` no
+`mapeamento.txt`. Use `ditado: sem enviar` para revisar antes de mandar, ou `ditado: cancelar`.
+
+O app aciona o botão de ditado pela acessibilidade do Windows (UI Automation), como um leitor de tela faria.
+Ele nunca clica em posições da tela.
 
 ## Ouvir as respostas da IA no fone
 
