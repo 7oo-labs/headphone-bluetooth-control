@@ -63,6 +63,12 @@ Com o app aberto (pelo `iniciar.cmd`, que já liga a captura) e a janela do Clau
    enviar, toca um sinal grave e o texto é lido para você. Um toque no play envia. Se você mudar o texto, o
    play volta a ser "começar a falar".
 
+**Várias conversas abertas:** o app lembra de qual conversa veio o último aviso que você ouviu. Se você tocar
+o play nos 5 minutos seguintes e outra conversa estiver aberta na tela, ele primeiro abre a conversa que avisou
+(três notas rápidas) e só então liga o ditado. Depois de enviar, diz "Enviado para <título>". Fora desse prazo,
+ou se você já estiver nela, o ditado vai para a conversa aberta na tela. A janela do Claude precisa estar na
+frente: o app não puxa o Claude para a frente sozinho.
+
 Nos outros programas, o play continua sendo play/pausa. A regra é `{claude} PLAY_PAUSE.x1 = ditado` no
 `mapeamento.txt`. Use `ditado: sem enviar` para revisar antes de mandar, ou `ditado: cancelar`.
 

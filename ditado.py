@@ -23,6 +23,7 @@ NOMES_MICROFONE = ("pressione e segure para gravar", "parar ditado", "press and 
                    "dictate", "ditado", "voice input", "record voice")
 NOMES_ENVIAR = ("enviar mensagem", "enviar", "send message", "send")
 NOMES_CAMPO = ("prompt", "mensagem", "message", "reply")
+SUFIXOS_TITULO = (", renomear sessão", ", rename session")
 
 
 class ErroDitado(Exception):
@@ -78,6 +79,45 @@ class _UIA:
         vp = campo.GetCurrentPattern(U.UIA_ValuePatternId) if campo else None
         return vp.QueryInterface(U.IUIAutomationValuePattern).CurrentValue if vp else ""
 
+    def conversa_aberta(self, janela) -> str | None:
+        """Título da conversa aberta (o Claude mostra no topo o botão "<título>, renomear sessão")."""
+        U = self.U
+        cond = self.uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_ButtonControlTypeId)
+        achados = janela.FindAll(U.TreeScope_Descendants, cond)
+        for i in range(achados.Length):
+            nome = (achados.GetElement(i).CurrentName or "").strip()
+            for sufixo in SUFIXOS_TITULO:
+                if nome.lower().endswith(sufixo):
+                    return nome[: -len(sufixo)].strip()
+        return None
+
+    def abrir_conversa(self, janela, titulo: str) -> bool:
+        """Abre a conversa pela lista lateral (os itens têm o título, às vezes seguido do estado)."""
+        U = self.U
+        cond = self.uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_HyperlinkControlTypeId)
+        achados = janela.FindAll(U.TreeScope_Descendants, cond)
+        alvo = None
+        for i in range(achados.Length):
+            e = achados.GetElement(i)
+            nome = (e.CurrentName or "").strip()
+            if nome == titulo:
+                alvo = e
+                break
+            if alvo is None and nome.startswith(titulo + " "):
+                alvo = e
+        if alvo is None:
+            return False
+        p = alvo.GetCurrentPattern(U.UIA_InvokePatternId)
+        if not p:
+            return False
+        p.QueryInterface(U.IUIAutomationInvokePattern).Invoke()
+        fim = time.monotonic() + 4.0
+        while time.monotonic() < fim:
+            if self.conversa_aberta(janela) == titulo and self.microfone(janela) is not None:
+                return True
+            time.sleep(0.15)
+        return False
+
     def enviar(self, janela, campo) -> str:
         U = self.U
         b = self.procurar(janela, U.UIA_ButtonControlTypeId, NOMES_ENVIAR, U.UIA_InvokePatternId)
@@ -96,10 +136,17 @@ class Ditado:
     """Roda numa thread própria (UI Automation é lento e não pode travar a tela)."""
 
     def __init__(self, avisar: Callable[[str], None], sons: bool = True,
-                 ler: Callable[[str], None] | None = None) -> None:
+                 ler: Callable[[str], None] | None = None,
+                 destino: Callable[[], str | None] | None = None,
+                 destino_usado: Callable[[], None] | None = None,
+                 dizer: Callable[[str], None] | None = None) -> None:
         self.avisar = avisar
         self.sons = sons
         self.ler = ler            # lê em voz alta o texto que ficou para conferir
+        self.destino = destino    # título da conversa que avisou há pouco (ela recebe a resposta)
+        self.destino_usado = destino_usado
+        self.dizer = dizer        # aviso falado curto ("Enviado para ...")
+        self._trocou_para = None  # título, se o app trocou de conversa ao começar este ditado
         self._fila: queue.Queue = queue.Queue()
         self._gravando_em = None  # janela onde o ditado foi ligado
         self._texto_inicial = ""  # o que já estava no campo antes de começar a falar
@@ -174,11 +221,26 @@ class Ditado:
                 self._gravando_em = None
                 self._conferir = None
                 return "ditado cancelado"
+            self._trocou_para = None
+            alvo = self.destino() if self.destino else None
+            if alvo:
+                if self.destino_usado:
+                    self.destino_usado()
+                aberta = uia.conversa_aberta(janela)
+                if aberta and aberta != alvo:
+                    if uia.abrir_conversa(janela, alvo):
+                        self._trocou_para = alvo
+                        self._som("trocou")
+                        mic = uia.microfone(janela)
+                    else:
+                        self.avisar(f"ditado: não achei a conversa '{alvo}' na lista; segue na aberta")
             self._texto_inicial = uia.texto(uia.campo(janela)).strip()
             uia.alternar(mic)
             self._esperar(lambda: uia.estado(mic) == 1, 3.0, "o ditado não ligou")
             self._gravando_em = janela
             self._som("ouvindo")
+            if self._trocou_para:
+                return f"ditado ligado na conversa '{self._trocou_para}' (trocou): pode falar"
             return "ditado ligado: pode falar"
 
         # estava gravando: desliga, espera o texto parar de mudar e envia.
@@ -202,6 +264,8 @@ class Ditado:
             return "ditado desligado: texto no campo, sem enviar"
         como = uia.enviar(janela, campo)
         self._som("enviado")
+        if self._trocou_para and self.dizer:
+            self.dizer(f"Enviado para {self._trocou_para}.")
         return f"enviado ({como}): {len(texto)} letras"
 
     @staticmethod

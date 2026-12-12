@@ -40,7 +40,7 @@ def main() -> int:
         else:
             bruto = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
         dados = json.loads(bruto or "{}")
-        msg = mensagem_do_gancho(dados)
+        msg = mensagem_do_gancho(dados, velocidade=fala.config()["velocidade"])
         evento = dados.get("hook_event_name") or dados.get("type")
         info = f"{evento} {dados.get('notification_type') or ''} campos={sorted(dados)}"
         if msg is None:

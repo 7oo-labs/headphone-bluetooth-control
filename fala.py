@@ -23,6 +23,7 @@ PASTA = os.path.join(AQUI, ".fala")
 ARQ_PARAR = os.path.join(PASTA, "parar")
 ARQ_ULTIMA = os.path.join(PASTA, "ultima.json")
 ARQ_MODO = os.path.join(PASTA, "modo.txt")
+ARQ_CONVERSA = os.path.join(PASTA, "conversa.json")
 ARQ_CONFIG = os.path.join(PASTA, "config.json")
 MUTEX = "Local\\HeadphoneBluetoothControl.Narrador"
 MODOS = ("completa", "curta", "desligada")
@@ -140,9 +141,41 @@ def falar(msg: dict) -> bool:
         return False
     if m == "curta" and msg.get("tipo") == "fim" and msg.get("projeto"):
         msg = dict(msg, texto=f"{msg['projeto']} terminou.")
+    if msg.get("conversa"):
+        _guardar_conversa(msg)
     enfileirar(msg)
     iniciar_narrador()
     return True
+
+
+def _guardar_conversa(msg: dict) -> None:
+    """Lembra de qual conversa veio o último aviso, para o "apertar para falar" responder nela."""
+    try:
+        os.makedirs(PASTA, exist_ok=True)
+        with open(ARQ_CONVERSA, "w", encoding="utf-8") as f:
+            json.dump({"conversa": msg["conversa"], "projeto": msg.get("projeto"), "quando": time.time()},
+                      f, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def ultima_conversa(ate_minutos: float = 5.0) -> str | None:
+    """Título da conversa que avisou por último, se foi há pouco tempo."""
+    try:
+        with open(ARQ_CONVERSA, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if time.time() - d.get("quando", 0) > ate_minutos * 60:
+        return None
+    return d.get("conversa")
+
+
+def esquecer_conversa() -> None:
+    try:
+        os.remove(ARQ_CONVERSA)
+    except OSError:
+        pass
 
 
 def anunciar(texto: str) -> None:

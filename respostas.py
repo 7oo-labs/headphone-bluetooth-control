@@ -9,7 +9,17 @@ import os
 import re
 import time
 
-LIMITE_PADRAO = 1500  # caracteres falados; o resto fica na tela
+LIMITE_PADRAO = 0        # 0 = lê a resposta inteira (um limite opcional virá nas configurações)
+PALAVRAS_POR_MINUTO = 160
+AVISAR_DURACAO_ACIMA = 60  # segundos: respostas mais longas ganham um aviso de quanto tempo vai levar
+
+
+def aviso_de_duracao(texto: str, velocidade: float = 1.0) -> str:
+    segundos = len(texto.split()) / (PALAVRAS_POR_MINUTO * max(velocidade, 0.1)) * 60
+    if segundos < AVISAR_DURACAO_ACIMA:
+        return ""
+    minutos = round(segundos / 60)
+    return "Resposta longa, cerca de um minuto." if minutos <= 1 else f"Resposta longa, cerca de {minutos} minutos."
 
 
 def nome_do_projeto(cwd: str | None) -> str:
@@ -77,6 +87,26 @@ def limpar_para_fala(texto: str, limite: int = LIMITE_PADRAO) -> str:
 
 # --------------------------------------------------------------------------- transcrição do Claude Code
 
+def titulo_da_conversa(caminho: str | None) -> str | None:
+    """Título que o app do Claude mostra na lista de conversas (gravado no histórico como custom-title/ai-title)."""
+    if not caminho or not os.path.isfile(caminho):
+        return None
+    titulo = None
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as f:
+            for linha in f:
+                if '"customTitle"' not in linha and '"aiTitle"' not in linha:
+                    continue
+                try:
+                    d = json.loads(linha)
+                except ValueError:
+                    continue
+                titulo = d.get("customTitle") or d.get("aiTitle") or titulo
+    except OSError:
+        return None
+    return titulo
+
+
 def ultima_resposta_do_transcript(caminho: str, max_bytes: int = 4_000_000) -> str:
     """Lê o .jsonl da conversa e devolve o texto final do assistente (depois da última ferramenta)."""
     try:
@@ -115,13 +145,16 @@ AVISOS = {
 }
 
 
-def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int = 4) -> dict | None:
+def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int = 4,
+                       velocidade: float = 1.0) -> dict | None:
     """Recebe o JSON de um gancho (Claude Code) ou do 'notify' (Codex).
 
     Devolve {"tipo": "fim"|"aviso", "projeto": ..., "texto": ...} ou None se não há o que falar.
     """
     evento = dados.get("hook_event_name") or dados.get("type") or ""
     projeto = nome_do_projeto(dados.get("cwd"))
+    origem = {"projeto": projeto, "conversa": titulo_da_conversa(dados.get("transcript_path")),
+              "sessao": dados.get("session_id")}
 
     if evento == "Notification":
         tipo_aviso = dados.get("notification_type") or ""
@@ -129,7 +162,7 @@ def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int
             return None  # já avisamos quando a resposta terminou
         modelo = AVISOS.get(tipo_aviso)
         texto = modelo.format(p=projeto) if modelo else f"{projeto}: {dados.get('message') or 'precisa de você.'}"
-        return {"tipo": "aviso", "projeto": projeto, "texto": texto}
+        return {"tipo": "aviso", "texto": texto, **origem}
 
     if evento in ("Stop", "agent-turn-complete"):
         bruto = dados.get("last_assistant_message") or dados.get("last-assistant-message") or ""
@@ -141,7 +174,8 @@ def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int
             if not bruto:
                 time.sleep(0.3)  # a conversa pode ainda não ter sido gravada no disco
         resposta = limpar_para_fala(bruto, limite)
-        texto = f"{projeto} terminou." + (f" {resposta}" if resposta else "")
-        return {"tipo": "fim", "projeto": projeto, "texto": texto}
+        partes = [f"{projeto} terminou.", aviso_de_duracao(resposta, velocidade), resposta]
+        texto = " ".join(p for p in partes if p)
+        return {"tipo": "fim", "texto": texto, **origem}
 
     return None

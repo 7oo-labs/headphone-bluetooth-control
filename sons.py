@@ -5,6 +5,7 @@ aviso   -> duas notas descendo (o agente precisa de você)
 ouvindo -> uma nota curta      (o ditado ligou: pode falar)
 enviado -> duas notas subindo, agudas (mensagem enviada)
 revisar -> duas notas descendo, graves (parou sem enviar, para você conferir)
+trocou  -> três notas rápidas (abriu a conversa que acabou de avisar, antes de ligar o ditado)
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ NOTAS = {
     "ouvindo": [(783.99, 0.12)],
     "enviado": [(783.99, 0.10), (1046.5, 0.16)],
     "revisar": [(659.3, 0.12), (523.25, 0.20)],
+    "trocou": [(587.33, 0.07), (587.33, 0.07), (880.0, 0.12)],
 }
 
 

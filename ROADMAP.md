@@ -49,6 +49,9 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [x] regras por programa em foco: o mesmo botão faz play/pausa no YouTube e "falar" no Claude;
   - [x] **conferir antes de enviar**: durante o ditado, qualquer outro botão (próxima, volume…) para sem enviar,
     toca um sinal grave e lê o texto em voz alta; um toque no play envia; se você editar o texto, nada é enviado.
+  - [x] **várias conversas**: o play responde à conversa que avisou por último (até 5 min), abrindo-a pela
+    lista lateral do Claude; "Enviado para <título>" no fim.
+  - [ ] trazer a janela do Claude para a frente por um gesto (ex.: segurar o play), quando você está em outro programa;
   - [ ] outras formas de conferir/desistir, para escolher nas configurações:
     - prazo para desistir: depois do play, alguns segundos para cancelar com outro botão;
     - sempre conferir: o play só para; a leitura do texto vem antes, e outro play envia;
@@ -60,6 +63,8 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
     formato do Codex; falta um "repassador" que chame os dois;
   - outros apps: ler o texto pela API de acessibilidade;
   - [x] escolha de voz: Windows (offline) ou 5 vozes naturais (online), velocidade ajustável, troca pelo fone;
+  - [x] lê a resposta inteira; respostas longas começam com "Resposta longa, cerca de N minutos";
+  - [ ] configurável: limite de tamanho, ou perguntar "quer continuar?" depois de um trecho, dizendo quanto falta;
   - [ ] voz natural local (ex. Piper), para quem não quer enviar o texto à internet;
   - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
 - [ ] **6. Em segundo plano**: ícone perto do relógio, iniciar com o Windows.

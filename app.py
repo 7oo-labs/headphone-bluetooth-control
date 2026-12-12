@@ -62,7 +62,9 @@ class App(tk.Tk):
         self.last_slow = 0
         self.voice = Voice()
         self.ditado = Ditado(lambda s: self.events.put(InputEvent("status", key="ditado", detail=s)),
-                             ler=lambda t: fala.anunciar("Para conferir: " + t))
+                             ler=lambda t: fala.anunciar("Para conferir: " + t),
+                             destino=fala.ultima_conversa, destino_usado=fala.esquecer_conversa,
+                             dizer=fala.anunciar)
 
         LOG_DIR.mkdir(exist_ok=True)
         self.log_path = LOG_DIR / f"eventos_{datetime.now():%Y%m%d_%H%M%S}.csv"

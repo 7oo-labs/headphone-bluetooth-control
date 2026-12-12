@@ -36,7 +36,30 @@ class Limpeza(unittest.TestCase):
 class Gancho(unittest.TestCase):
     def test_stop_com_texto(self):
         m = mensagem_do_gancho({"hook_event_name": "Stop", "cwd": r"C:\p\meu_app", "last_assistant_message": "Pronto!"})
-        self.assertEqual({"tipo": "fim", "projeto": "meu app", "texto": "meu app terminou. Pronto!"}, m)
+        self.assertEqual({"tipo": "fim", "projeto": "meu app", "texto": "meu app terminou. Pronto!",
+                          "conversa": None, "sessao": None}, m)
+
+    def test_resposta_longa_e_lida_inteira_com_aviso_de_tempo(self):
+        longa = "Esta é uma frase com várias palavras. " * 200  # ~1400 palavras ≈ 9 min
+        m = mensagem_do_gancho({"hook_event_name": "Stop", "cwd": r"C:\p\app", "last_assistant_message": longa})
+        self.assertIn("Resposta longa, cerca de 9 minutos.", m["texto"])
+        self.assertNotIn("continua na tela", m["texto"])
+        self.assertGreater(len(m["texto"]), len(longa) - 50)
+        curta = mensagem_do_gancho({"hook_event_name": "Stop", "cwd": "x", "last_assistant_message": "Ok."})
+        self.assertNotIn("Resposta longa", curta["texto"])
+
+    def test_titulo_da_conversa(self):
+        linhas = [{"type": "user", "message": {"role": "user", "content": "oi"}},
+                  {"type": "ai-title", "aiTitle": "Primeiro nome", "sessionId": "s"},
+                  {"type": "custom-title", "customTitle": "Nome novo", "sessionId": "s"}]
+        with tempfile.TemporaryDirectory() as d:
+            caminho = os.path.join(d, "s.jsonl")
+            with open(caminho, "w", encoding="utf-8") as f:
+                f.write("\n".join(json.dumps(x) for x in linhas))
+            m = mensagem_do_gancho({"hook_event_name": "Stop", "cwd": "x", "transcript_path": caminho,
+                                    "session_id": "s", "last_assistant_message": "Feito."})
+        self.assertEqual("Nome novo", m["conversa"])
+        self.assertEqual("s", m["sessao"])
 
     def test_stop_lendo_transcricao(self):
         linhas = [
