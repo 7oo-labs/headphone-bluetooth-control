@@ -19,8 +19,11 @@ import comtypes  # noqa: F401
 import comtypes.client  # noqa: F401
 
 # Nomes que o botão de ditado pode ter (o Claude muda o nome enquanto grava: "Parar ditado").
-NOMES_MICROFONE = ("pressione e segure para gravar", "parar ditado", "press and hold to record", "stop dictation",
-                   "dictate", "ditado", "voice input", "record voice")
+NOMES_MICROFONE = ("ditar", "parar ditado", "parar de ditar", "pressione e segure para gravar",
+                   "press and hold to record", "stop dictation", "dictate", "ditado", "voice input", "record voice")
+# O nome do botão muda com as atualizações do Claude ("Pressione e segure para gravar" virou "Ditar"),
+# mas o atalho de teclado dele continua o mesmo: procuramos primeiro por ele.
+ATALHOS_MICROFONE = ("shift+f10",)
 NOMES_ENVIAR = ("enviar mensagem", "enviar", "send message", "send")
 NOMES_CAMPO = ("prompt", "mensagem", "message", "reply")
 SUFIXOS_TITULO = (", renomear sessão", ", rename session")
@@ -60,6 +63,13 @@ class _UIA:
 
     def microfone(self, janela):
         U = self.U
+        cond = self.uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_ButtonControlTypeId)
+        achados = janela.FindAll(U.TreeScope_Descendants, cond)
+        for i in range(achados.Length):
+            e = achados.GetElement(i)
+            if (e.CurrentAcceleratorKey or "").strip().lower() in ATALHOS_MICROFONE \
+                    and e.GetCurrentPattern(U.UIA_TogglePatternId):
+                return e
         return self.procurar(janela, U.UIA_ButtonControlTypeId, NOMES_MICROFONE, U.UIA_TogglePatternId)
 
     def estado(self, botao) -> int:
