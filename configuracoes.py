@@ -57,7 +57,7 @@ class Configuracoes(tk.Toplevel):
         # --- Voz
         bloco = self._cartao(esq, "Voz que lê as respostas")
         self.var_voz = tk.StringVar(value=c["voz"])
-        for vid, nome, desc in vozes.CATALOGO:
+        for vid, nome, desc in vozes.catalogo():
             self._opcao(bloco, self.var_voz, vid, f"{nome}  ·  {desc}", self._mudou_voz)
         self._dica(bloco, "As vozes naturais precisam de internet: o texto da resposta vai para a Microsoft "
                           "virar fala. A voz Maria funciona sem internet.")

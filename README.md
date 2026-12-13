@@ -116,6 +116,13 @@ comando exige o Git Bash e falha com "requires bash but Git Bash was not found".
 
 ### Escolher a voz
 
+O jeito mais fácil é a tela **Configurações**. Ela mostra todas as vozes do Windows instaladas neste computador
+(funcionam sem internet e começam a falar na hora) e as vozes naturais online. Para ganhar mais vozes offline:
+Configurações do Windows → Hora e idioma → Fala → Adicionar vozes. Elas aparecem sozinhas na lista.
+
+As vozes naturais dependem da velocidade do serviço da Microsoft: às vezes demoram alguns segundos para começar.
+O narrador prepara até 3 trechos ao mesmo tempo para evitar pausas no meio da leitura.
+
 ```
 python amostras_de_voz.py              (ouve as 6 vozes, numeradas)
 python amostras_de_voz.py escolher 3   (passa a usar a voz 3)

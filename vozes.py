@@ -34,7 +34,8 @@ def nome_da_voz(voz_id: str) -> str:
     for vid, nome, _ in CATALOGO:
         if vid == voz_id:
             return nome
-    return voz_id.split(":", 1)[-1]
+    nome = voz_id.split(":", 1)[-1]
+    return nome.replace("Microsoft ", "").split(" - ")[0].replace(" Desktop", "").strip()
 
 
 def dividir(texto: str, primeiro: int = 180, resto: int = 450) -> list[str]:
@@ -53,11 +54,56 @@ def dividir(texto: str, primeiro: int = 180, resto: int = 450) -> list[str]:
     return pedacos
 
 
+IDIOMAS = {"Portuguese": "português", "English": "inglês", "Spanish": "espanhol", "French": "francês",
+           "Italian": "italiano", "German": "alemão"}
+ONECORE = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore\Voices"
+
+
+def _tokens(onecore: bool) -> list:
+    """Vozes instaladas no Windows. As "OneCore" (as do Narrador, ex.: Daniel) ficam num lugar separado."""
+    import comtypes.client
+    if not onecore:
+        sp = comtypes.client.CreateObject("SAPI.SpVoice")
+        return list(sp.GetVoices())
+    cat = comtypes.client.CreateObject("SAPI.SpObjectTokenCategory")
+    cat.SetId(ONECORE, False)
+    t = cat.EnumerateTokens()
+    return [t.Item(i) for i in range(t.Count)]
+
+
+def vozes_do_windows() -> list[tuple[str, str, str]]:
+    """(id, nome, descrição) de cada voz offline instalada, sem repetir a mesma pessoa."""
+    lista, vistos = [], set()
+    for onecore in (True, False):
+        try:
+            tokens = _tokens(onecore)
+        except Exception:  # noqa: BLE001
+            continue
+        for tok in tokens:
+            desc = tok.GetDescription()                       # "Microsoft Daniel - Portuguese (Brazil)"
+            nome = desc.replace("Microsoft ", "").split(" - ")[0].replace(" Desktop", "").strip()
+            idioma = desc.split(" - ", 1)[1] if " - " in desc else ""
+            chave = (nome, re.sub(r"\W", "", idioma).lower())
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+            lingua = next((v for k, v in IDIOMAS.items() if k in idioma), idioma)
+            extra = "" if lingua == "português" else f", em {lingua}"
+            lista.append((f"{'onecore' if onecore else 'windows'}:{desc}", nome, f"voz do Windows, sem internet{extra}"))
+    return lista
+
+
+def catalogo() -> list[tuple[str, str, str]]:
+    """Vozes do Windows instaladas neste computador + as vozes naturais online."""
+    offline = vozes_do_windows() or [CATALOGO[0]]
+    return offline + [v for v in CATALOGO if v[0].startswith("edge:")]
+
+
 class VozWindows:
-    def __init__(self, nome: str = "Maria", velocidade: float = 1.0) -> None:
+    def __init__(self, nome: str = "Maria", velocidade: float = 1.0, onecore: bool = False) -> None:
         import comtypes.client
         self.sp = comtypes.client.CreateObject("SAPI.SpVoice")
-        for v in self.sp.GetVoices():
+        for v in _tokens(onecore):
             if nome.lower() in v.GetDescription().lower():
                 self.sp.Voice = v
                 break
@@ -84,63 +130,54 @@ class VozEdge:
         import edge_tts
         asyncio.run(edge_tts.Communicate(texto, self.nome, rate=self.taxa).save(arquivo))
 
-    def _tocar(self, arquivo: str, alias: str, parar: Parar) -> bool:
-        buf = ctypes.create_unicode_buffer(64)
+    def _abrir(self, arquivo: str, alias: str) -> None:
         if self._mci(f'open "{arquivo}" type mpegvideo alias {alias}', None, 0, None) != 0:
             raise OSError("não consegui abrir o áudio")
+
+    def _fechar(self, alias: str, arquivo: str) -> None:
+        self._mci(f"close {alias}", None, 0, None)
         try:
-            self._mci(f"play {alias}", None, 0, None)
-            while True:
-                time.sleep(0.08)
-                if parar():
-                    self._mci(f"stop {alias}", None, 0, None)
-                    return False
-                self._mci(f"status {alias} mode", buf, 64, None)
-                if buf.value != "playing":
-                    return True
-        finally:
-            self._mci(f"close {alias}", None, 0, None)
+            os.remove(arquivo)
+        except OSError:
+            pass
 
     def falar(self, texto: str, parar: Parar) -> None:
-        """Gera o próximo pedaço enquanto o atual toca, para não haver pausas longas."""
+        """O serviço de voz às vezes gera mais devagar do que a fala: por isso prepara até 3 pedaços ao
+        mesmo tempo, e já abre o próximo áudio enquanto o atual toca (abrir leva ~0,2 s)."""
+        from concurrent.futures import ThreadPoolExecutor
         os.makedirs(self.pasta, exist_ok=True)
-        pedacos = dividir(texto)
-        prontos: queue.Queue = queue.Queue(maxsize=2)
-        cancelado = threading.Event()
-
-        def produtor() -> None:
-            for i, p in enumerate(pedacos):
-                if cancelado.is_set():
-                    break
-                arq = os.path.join(self.pasta, f"voz-{os.getpid()}-{i}.mp3")
-                try:
-                    self._gerar(p, arq)
-                    prontos.put((arq, None))
-                except Exception as ex:  # noqa: BLE001
-                    prontos.put((None, ex))
-                    return
-            prontos.put((None, None))
-
-        threading.Thread(target=produtor, daemon=True).start()
-        i = 0
+        pedacos = dividir(texto, primeiro=140, resto=320)
+        arqs = [os.path.join(self.pasta, f"voz-{os.getpid()}-{time.time_ns()}-{i}.mp3") for i in range(len(pedacos))]
+        aliases = [f"hbc{os.getpid()}x{i}" for i in range(len(pedacos))]
+        abertos: set[int] = set()
+        buf = ctypes.create_unicode_buffer(64)
+        pool = ThreadPoolExecutor(max_workers=3)
+        tarefas = [pool.submit(self._gerar, p, a) for p, a in zip(pedacos, arqs)]
         try:
-            while True:
-                arq, erro = prontos.get(timeout=30)
-                if erro:
-                    raise erro
-                if arq is None:
-                    return
-                try:
-                    if not self._tocar(arq, f"hbc{os.getpid()}x{i}", parar):
+            for i in range(len(pedacos)):
+                tarefas[i].result(timeout=60)  # repassa o erro, se houver
+                if i not in abertos:
+                    self._abrir(arqs[i], aliases[i])
+                    abertos.add(i)
+                self._mci(f"play {aliases[i]}", None, 0, None)
+                while True:
+                    time.sleep(0.05)
+                    if parar():
+                        self._mci(f"stop {aliases[i]}", None, 0, None)
                         return
-                finally:
-                    try:
-                        os.remove(arq)
-                    except OSError:
-                        pass
-                i += 1
+                    j = i + 1
+                    if j < len(pedacos) and j not in abertos and tarefas[j].done() and not tarefas[j].exception():
+                        self._abrir(arqs[j], aliases[j])
+                        abertos.add(j)
+                    self._mci(f"status {aliases[i]} mode", buf, 64, None)
+                    if buf.value != "playing":
+                        break
+                self._fechar(aliases[i], arqs[i])
+                abertos.discard(i)
         finally:
-            cancelado.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+            for i in list(abertos):
+                self._fechar(aliases[i], arqs[i])
 
 
 def criar(voz_id: str, velocidade: float = 1.0, pasta: str = "."):
@@ -148,4 +185,4 @@ def criar(voz_id: str, velocidade: float = 1.0, pasta: str = "."):
     velocidade = max(VELOCIDADE_MIN, min(VELOCIDADE_MAX, velocidade))
     if tipo == "edge":
         return VozEdge(nome, velocidade, pasta)
-    return VozWindows(nome or "Maria", velocidade)
+    return VozWindows(nome or "Maria", velocidade, onecore=(tipo == "onecore"))

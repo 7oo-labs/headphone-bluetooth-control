@@ -65,6 +65,8 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [x] escolha de voz: Windows (offline) ou 5 vozes naturais (online), velocidade ajustável, troca pelo fone;
   - [x] lê a resposta inteira; respostas longas começam com "Resposta longa, cerca de N minutos";
   - [ ] configurável: limite de tamanho, ou perguntar "quer continuar?" depois de um trecho, dizendo quanto falta;
+  - [x] vozes offline: lista automática de todas as vozes do Windows instaladas (inclui as do Narrador, ex. Daniel);
+  - [x] vozes online: até 3 trechos gerados em paralelo e próximo áudio aberto antes, contra pausas;
   - [ ] voz natural local (ex. Piper), para quem não quer enviar o texto à internet;
   - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
 - [~] **6. Em segundo plano**: [x] iniciar com o Windows, minimizado (`iniciar_com_windows.py`);
