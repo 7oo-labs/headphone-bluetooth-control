@@ -39,7 +39,8 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 - [x] **2. Confiabilidade**: escuta em processo separado, toques sem soltura, reserva via Raw Input, fone
       identificado pela saída de áudio (só quando ela é um fone), filtro do volume duplicado, diagnóstico do
       programa em foco. *Falta confirmar com o M10 de verdade.*
-- [ ] **3. Visual acessível**: 12pt+, "Meus fones" (um cartão por fone), assistente "Aprender um fone novo"
+- [~] **3. Visual acessível**: [x] painel simples (estado, pausar, leitura, configurações) com o log técnico
+      escondido em "detalhes técnicos"; [x] tela de configurações. Falta: 12pt+, "Meus fones" (um cartão por fone), assistente "Aprender um fone novo"
       ("aperte uma vez… agora duas…"), "O que fazer quando…" com listas de escolha, log técnico em "Avançado".
 - [~] **4. Conversa por voz (apertar para falar)**: feito para o app do Claude (`ditado.py`, botão de ditado
   acionado por UI Automation; regras `{programa}`). Falta: Codex e Antigravity (o Antigravity tem os botões
@@ -70,11 +71,17 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [ ] voz natural local (ex. Piper), para quem não quer enviar o texto à internet;
   - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
 - [~] **6. Em segundo plano**: [x] iniciar com o Windows, minimizado (`iniciar_com_windows.py`);
-      [x] uma cópia só (abrir de novo traz a janela); [ ] ícone perto do relógio.
+      [x] uma cópia só (abrir de novo traz a janela); [x] ícone perto do relógio, com menu (pausar, leitura,
+      calar, configurações, encerrar); [x] fechar no X pergunta: esconder ou encerrar (encerrar para tudo);
+      [x] atalhos de teclado globais (Ctrl+Alt+F/S/L/R/A).
+  - [ ] perceber sozinho o modo de voz ao vivo do Claude e não ler as respostas enquanto ele estiver ativo
+        (por enquanto: Ctrl+Alt+L ou o ícone desligam a leitura);
+  - [ ] empacotar como programa instalável (depois da semana de testes).
 - [ ] **6b. Outros controles, com ou sem fone**:
-  - modo "sem fone": as mesmas ações por teclado ou outro controle, e a leitura pelas caixas de som;
+  - [x] ler as respostas "sempre" ou "só com fone conectado" (configurações);
+  - [~] modo "sem fone": já há atalhos de teclado; falta escolher as teclas na tela;
   - controles de jogo (Xbox e similares, via XInput) e joysticks genéricos (via Raw Input/HID), com os mesmos
-    gestos (1x, 2x, segurar) e as mesmas ações.
+    gestos (1x, 2x, segurar) e as mesmas ações, escolhidas na tela (ex.: botão A = falar, B = calar).
 - [ ] **7. IA local olhando a tela**: só para telas imprevistas (OCR + modelo de visão leve, ex. via Ollama).
 - [ ] **8. Outros sistemas**: Linux (evdev/MPRIS) e Android (MediaSession), reaproveitando o `core.py`.
 - [ ] **9. Leitor de tela por botões** (inspirado no TalkBack, o leitor de tela do Android): navegar pelos

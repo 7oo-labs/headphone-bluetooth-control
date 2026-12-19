@@ -47,6 +47,7 @@ python -m unittest -v test_core
 | Arquivo | O que é |
 |---|---|
 | `core.py` | **Núcleo portável**: motor de gestos + regras. Não depende do SO. |
+| `bandeja.py` | Ícone perto do relógio (menu) e atalhos de teclado globais, só com ctypes. |
 | `win_input.py` | **Adaptador Windows**: gancho de teclado, Raw Input, volume, teclas, voz, programa em foco. |
 | `input_service.py` | **Serviço de escuta** em processo separado. Com o Tkinter no mesmo processo, o Windows não chama o gancho de teclado. |
 | `app.py` | Interface (Tkinter), ações, log e perfil. |
@@ -61,6 +62,25 @@ python -m unittest -v test_core
 | `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
 | `logs/` | Log CSV de cada sessão e perfis exportados. |
 | `csharp-legado/` | Primeira versão em C#. O Smart App Control bloqueia o .exe sem assinatura. |
+
+## Uso do dia a dia
+
+- **Janela simples**: mostra se o app está ativo, se a leitura está ligada e em qual saída o som está indo.
+  Os detalhes técnicos (eventos, gestos, perfil) ficam em "Mostrar detalhes técnicos".
+- **Ícone perto do relógio**: clique abre a janela; botão direito tem Pausar, Ler respostas, Calar a leitura,
+  Configurações e Encerrar.
+- **Fechar no X**: pergunta se esconde perto do relógio (continua funcionando) ou encerra (para tudo:
+  botões, leitura e ditado). A escolha pode ser lembrada; dá para mudar nas Configurações.
+- **Pausar tudo**: o fone volta a ser só play/pausa e nada é lido, até você retomar.
+- **Calar a leitura**: um toque em play, próxima ou anterior enquanto o app lê.
+
+| Atalho | O que faz |
+|---|---|
+| Ctrl+Alt+F | Falar com o Claude (liga o ditado; de novo, envia) |
+| Ctrl+Alt+S | Calar a leitura |
+| Ctrl+Alt+L | Ligar/desligar a leitura (ex.: ao usar o modo de voz ao vivo do Claude) |
+| Ctrl+Alt+R | Repetir a última resposta |
+| Ctrl+Alt+A | Ativar/pausar o app |
 
 ## Falar com a IA pelo fone (apertar para falar)
 

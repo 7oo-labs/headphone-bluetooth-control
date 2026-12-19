@@ -603,3 +603,15 @@ class VolumeMonitor:
     def set_mute(self, m: bool) -> None:
         if self._vol:
             self._vol.SetMute(int(m), None)
+
+
+def fone_conectado() -> bool:
+    """A saída de áudio padrão é um fone/headset (com fio ou Bluetooth)?"""
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+        v = VolumeMonitor()
+        v.bind()
+        return v.is_headphone
+    except Exception:  # noqa: BLE001
+        return True  # na dúvida, não cala

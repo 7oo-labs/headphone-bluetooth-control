@@ -99,6 +99,33 @@ def catalogo() -> list[tuple[str, str, str]]:
     return offline + [v for v in CATALOGO if v[0].startswith("edge:")]
 
 
+def dividir_rapido(texto: str) -> list[str]:
+    """Para a voz online: o 1º pedaço é só a 1ª frase (fica pronto em ~1 s), o 2º é curto, depois médios.
+    Pedaços pequenos começam a tocar antes; os seguintes são preparados enquanto os primeiros tocam."""
+    frases = [f for f in re.split(r"(?<=[.!?;:])\s+", texto.strip()) if f]
+    if not frases:
+        return []
+    primeira = frases.pop(0)
+    pedacos = []
+    if len(primeira) > 120:  # 1ª frase longa: corta numa vírgula
+        corte = primeira.rfind(", ", 0, 120)
+        if corte > 20:
+            pedacos.append(primeira[: corte + 1])
+            primeira = primeira[corte + 2:]
+    pedacos.append(primeira)
+    atual = ""
+    for f in frases:
+        limite = 200 if len(pedacos) < 3 else 320
+        if atual and len(atual) + 1 + len(f) > limite:
+            pedacos.append(atual)
+            atual = f
+        else:
+            atual = f"{atual} {f}".strip()
+    if atual:
+        pedacos.append(atual)
+    return pedacos
+
+
 class VozWindows:
     def __init__(self, nome: str = "Maria", velocidade: float = 1.0, onecore: bool = False) -> None:
         import comtypes.client
@@ -123,6 +150,7 @@ class VozEdge:
         import edge_tts  # noqa: F401 — falha cedo se não estiver instalado
         self.nome = nome
         self.taxa = f"{round((velocidade - 1) * 100):+d}%"
+        self.velocidade = velocidade
         self.pasta = pasta
         self._mci = ctypes.windll.winmm.mciSendStringW
 
@@ -146,7 +174,7 @@ class VozEdge:
         mesmo tempo, e já abre o próximo áudio enquanto o atual toca (abrir leva ~0,2 s)."""
         from concurrent.futures import ThreadPoolExecutor
         os.makedirs(self.pasta, exist_ok=True)
-        pedacos = dividir(texto, primeiro=140, resto=320)
+        pedacos = dividir_rapido(texto)
         arqs = [os.path.join(self.pasta, f"voz-{os.getpid()}-{time.time_ns()}-{i}.mp3") for i in range(len(pedacos))]
         aliases = [f"hbc{os.getpid()}x{i}" for i in range(len(pedacos))]
         abertos: set[int] = set()
@@ -155,7 +183,18 @@ class VozEdge:
         tarefas = [pool.submit(self._gerar, p, a) for p, a in zip(pedacos, arqs)]
         try:
             for i in range(len(pedacos)):
-                tarefas[i].result(timeout=60)  # repassa o erro, se houver
+                # espera o pedaço ficar pronto, sem deixar de ouvir o "parar"
+                limite = time.monotonic() + 25
+                while not tarefas[i].done():
+                    if parar():
+                        return
+                    if time.monotonic() > limite:
+                        break
+                    time.sleep(0.05)
+                if not tarefas[i].done() or tarefas[i].exception():
+                    # serviço lento ou sem internet: só o que falta vai na voz do Windows
+                    VozWindows("Maria", self.velocidade).falar(" ".join(pedacos[i:]), parar)
+                    return
                 if i not in abertos:
                     self._abrir(arqs[i], aliases[i])
                     abertos.add(i)

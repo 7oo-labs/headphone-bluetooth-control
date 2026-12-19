@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -24,10 +25,11 @@ ARQ_PARAR = os.path.join(PASTA, "parar")
 ARQ_ULTIMA = os.path.join(PASTA, "ultima.json")
 ARQ_MODO = os.path.join(PASTA, "modo.txt")
 ARQ_CONVERSA = os.path.join(PASTA, "conversa.json")
+ARQ_FALANDO = os.path.join(PASTA, "falando")  # existe só enquanto a voz está de fato falando
 ARQ_CONFIG = os.path.join(PASTA, "config.json")
 MUTEX = "Local\\HeadphoneBluetoothControl.Narrador"
 MODOS = ("completa", "curta", "desligada")
-CONFIG_PADRAO = {"voz": "windows:Maria", "velocidade": 1.0}
+CONFIG_PADRAO = {"voz": "windows:Maria", "velocidade": 1.0, "ler_sem_fone": True, "ao_fechar": "perguntar"}
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 
@@ -85,7 +87,27 @@ def definir_modo(m: str) -> None:
         f.write(m)
 
 
+def leitura_ligada() -> bool:
+    return modo() != "desligada"
+
+
+def alternar_leitura() -> bool:
+    """Liga/desliga a leitura das respostas (ex.: ao usar o modo de voz ao vivo do Claude). Devolve o novo estado."""
+    if leitura_ligada():
+        salvar_config(modo_antes_de_pausar=modo())
+        definir_modo("desligada")
+        parar()
+        return False
+    definir_modo(config().get("modo_antes_de_pausar") or "completa")
+    return True
+
+
 def esta_falando() -> bool:
+    """Está lendo algo agora? (o narrador fica aberto uns 2 s depois de terminar; isso não conta)."""
+    return os.path.exists(ARQ_FALANDO) and _narrador_aberto()
+
+
+def _narrador_aberto() -> bool:
     if _k32 is None:
         return False
     _k32.OpenMutexW.restype = ctypes.c_void_p
@@ -117,7 +139,7 @@ def enfileirar(msg: dict) -> None:
 
 
 def iniciar_narrador() -> None:
-    if esta_falando():
+    if _narrador_aberto():
         return
     if os.path.exists(ARQ_PARAR):
         os.remove(ARQ_PARAR)  # pedido de parar antigo, de quando nada estava falando
@@ -139,6 +161,13 @@ def falar(msg: dict) -> bool:
     m = modo()
     if m == "desligada":
         return False
+    if not config().get("ler_sem_fone", True):
+        try:
+            from win_input import fone_conectado
+            if not fone_conectado():
+                return False
+        except Exception:  # noqa: BLE001
+            pass
     if m == "curta" and msg.get("tipo") == "fim" and msg.get("projeto"):
         msg = dict(msg, texto=f"{msg['projeto']} terminou.")
     if msg.get("conversa"):
@@ -190,7 +219,7 @@ def anunciar(texto: str) -> None:
 
 def parar() -> None:
     _limpar_fila()
-    if esta_falando():
+    if _narrador_aberto():
         os.makedirs(PASTA, exist_ok=True)
         open(ARQ_PARAR, "w").close()
 
@@ -285,9 +314,17 @@ def _atender_fila(voz: _Vozes) -> None:
         with open(ARQ_ULTIMA, "w", encoding="utf-8") as f:
             json.dump(msg, f, ensure_ascii=False)
         if msg.get("tipo") in sons.NOTAS:
-            sons.tocar(msg["tipo"])
+            # o sinal toca ao mesmo tempo em que a voz já começa a preparar o 1º trecho
+            threading.Thread(target=sons.tocar, args=(msg["tipo"],), daemon=True).start()
         if not _pediu_parar():
-            voz.falar(msg["texto"])
+            open(ARQ_FALANDO, "w").close()
+            try:
+                voz.falar(msg["texto"])
+            finally:
+                try:
+                    os.remove(ARQ_FALANDO)
+                except OSError:
+                    pass
         ocioso_desde = time.monotonic()
 
 

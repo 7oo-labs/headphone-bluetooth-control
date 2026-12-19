@@ -53,6 +53,8 @@ class Configuracoes(tk.Toplevel):
         esq, dir_ = tk.Frame(corpo, bg=FUNDO), tk.Frame(corpo, bg=FUNDO)
         esq.grid(row=0, column=0, sticky="n", padx=8)
         dir_.grid(row=0, column=1, sticky="n", padx=8)
+        ter = tk.Frame(corpo, bg=FUNDO)
+        ter.grid(row=0, column=2, sticky="n", padx=8)
 
         # --- Voz
         bloco = self._cartao(esq, "Voz que lê as respostas")
@@ -89,8 +91,23 @@ class Configuracoes(tk.Toplevel):
             self._opcao(bloco, self.var_prazo, m, "Nunca trocar de conversa" if m == 0 else f"Até {m} minutos depois",
                         lambda: fala.salvar_config(prazo_conversa=self.var_prazo.get()))
 
+        # --- Com ou sem fone
+        bloco = self._cartao(ter, "Ler as respostas")
+        self.var_sem_fone = tk.BooleanVar(value=bool(c.get("ler_sem_fone", True)))
+        self._opcao(bloco, self.var_sem_fone, True, "Sempre (fone ou caixa de som)",
+                    lambda: fala.salvar_config(ler_sem_fone=True))
+        self._opcao(bloco, self.var_sem_fone, False, "Só quando um fone estiver conectado",
+                    lambda: fala.salvar_config(ler_sem_fone=False))
+
+        # --- Ao fechar
+        bloco = self._cartao(ter, "Ao fechar a janela no X")
+        self.var_fechar = tk.StringVar(value=c.get("ao_fechar", "perguntar"))
+        for valor, texto in (("perguntar", "Perguntar o que fazer"), ("bandeja", "Esconder perto do relógio"),
+                             ("encerrar", "Encerrar o app")):
+            self._opcao(bloco, self.var_fechar, valor, texto, lambda: fala.salvar_config(ao_fechar=self.var_fechar.get()))
+
         # --- Iniciar com o Windows
-        bloco = self._cartao(dir_, "Ao ligar o computador")
+        bloco = self._cartao(ter, "Ao ligar o computador")
         self.var_inicio = tk.BooleanVar(value=os.path.exists(iniciar_com_windows.ATALHO))
         tk.Checkbutton(bloco, text="  Abrir este app sozinho, minimizado", variable=self.var_inicio,
                        command=self._mudou_inicio, anchor="w", font=F_TEXTO, fg=TEXTO, bg=CARTAO,
@@ -115,7 +132,7 @@ class Configuracoes(tk.Toplevel):
 
     def _dica(self, pai, texto: str, topo: bool = True) -> None:
         tk.Label(pai, text=texto, font=F_DICA, fg=DICA, bg=CARTAO, anchor="w", justify="left",
-                 wraplength=480).pack(fill="x", pady=(8, 0) if topo else (0, 8))
+                 wraplength=420).pack(fill="x", pady=(8, 0) if topo else (0, 8))
 
     def _opcao(self, pai, var: tk.Variable, valor, texto: str, ao_mudar) -> None:
         """Opção que parece uma faixa clicável: a escolhida fica azul."""

@@ -62,23 +62,50 @@ class _UIA:
         return None
 
     def microfone(self, janela):
+        """Acha o botão de ditado pelo atalho Shift+F10 (o nome muda: "Ditar", "Parar ditado"...).
+        Depois de parar, o Claude às vezes deixa o botão num estado sem "liga/desliga" (só clicável)."""
         U = self.U
-        cond = self.uia.CreatePropertyCondition(U.UIA_ControlTypePropertyId, U.UIA_ButtonControlTypeId)
-        achados = janela.FindAll(U.TreeScope_Descendants, cond)
-        for i in range(achados.Length):
-            e = achados.GetElement(i)
-            if (e.CurrentAcceleratorKey or "").strip().lower() in ATALHOS_MICROFONE \
-                    and e.GetCurrentPattern(U.UIA_TogglePatternId):
+        for ak in ("Shift+F10", "shift+f10"):
+            cond = self.uia.CreatePropertyCondition(U.UIA_AcceleratorKeyPropertyId, ak)
+            e = janela.FindFirst(U.TreeScope_Descendants, cond)
+            if e is not None and e.CurrentControlType == U.UIA_ButtonControlTypeId:
                 return e
-        return self.procurar(janela, U.UIA_ButtonControlTypeId, NOMES_MICROFONE, U.UIA_TogglePatternId)
+        return self.procurar(janela, U.UIA_ButtonControlTypeId, NOMES_MICROFONE)
 
     def estado(self, botao) -> int:
+        """1 = gravando (ou preso em "Parar ditado"), 0 = parado."""
         U = self.U
-        return botao.GetCurrentPattern(U.UIA_TogglePatternId).QueryInterface(U.IUIAutomationTogglePattern).CurrentToggleState
+        p = botao.GetCurrentPattern(U.UIA_TogglePatternId)
+        if p:
+            return 1 if p.QueryInterface(U.IUIAutomationTogglePattern).CurrentToggleState == 1 else 0
+        return 1 if (botao.CurrentName or "").strip().lower().startswith(("parar", "stop")) else 0
 
     def alternar(self, botao) -> None:
         U = self.U
-        botao.GetCurrentPattern(U.UIA_TogglePatternId).QueryInterface(U.IUIAutomationTogglePattern).Toggle()
+        p = botao.GetCurrentPattern(U.UIA_TogglePatternId)
+        if p:
+            p.QueryInterface(U.IUIAutomationTogglePattern).Toggle()
+            return
+        p = botao.GetCurrentPattern(U.UIA_InvokePatternId)
+        if p:
+            p.QueryInterface(U.IUIAutomationInvokePattern).Invoke()
+
+    def desligar(self, janela, segundos: float = 6.0) -> None:
+        """Para o ditado de vez: insiste até o botão voltar ao normal ("Ditar", desligado)."""
+        U = self.U
+        fim = time.monotonic() + segundos
+        ultimo_clique = 0.0
+        while time.monotonic() < fim:
+            m = self.microfone(janela)
+            if m is None:
+                return
+            normal = m.GetCurrentPattern(U.UIA_TogglePatternId) and self.estado(m) == 0
+            if normal:
+                return
+            if time.monotonic() - ultimo_clique > 2.5:
+                self.alternar(m)
+                ultimo_clique = time.monotonic()
+            time.sleep(0.15)
 
     def campo(self, janela):
         U = self.U
@@ -229,16 +256,28 @@ class Ditado:
 
         janela = self._gravando_em or uia.janela_em_foco()
         mic = uia.microfone(janela)
+        if mic is None and self._gravando_em:
+            janela = uia.janela_em_foco()  # a janela guardada sumiu ou mudou: usa a da frente
+            mic = uia.microfone(janela)
         if mic is None:
+            self._gravando_em = None
             raise ErroDitado("não achei o botão de ditado neste programa")
+        if not self._gravando_em and not mic.GetCurrentPattern(uia.U.UIA_TogglePatternId):
+            uia.desligar(janela)  # botão preso em "Parar ditado" de antes: destrava
+            mic = uia.microfone(janela) or mic
         gravando = uia.estado(mic) == 1
+        if not gravando and self._gravando_em and cmd != "cancelar":
+            # nós ligamos, mas o Claude parou sozinho (silêncio longo): o texto já está no campo
+            gravando = True
+        if gravando and not self._gravando_em:
+            self._texto_inicial = ""  # ditado ligado por clique na tela: não sabemos o que havia antes
 
         if cmd == "conferir" and not gravando:
             return "nada sendo ditado"
         if cmd == "cancelar" or not gravando:
             if cmd == "cancelar":
                 if gravando:
-                    uia.alternar(mic)
+                    uia.desligar(janela)
                 self._gravando_em = None
                 self._conferir = None
                 return "ditado cancelado"
@@ -269,7 +308,7 @@ class Ditado:
         campo = uia.campo(janela)
         if campo is None:
             raise ErroDitado("não achei o campo de mensagem")
-        uia.alternar(mic)
+        uia.desligar(janela)
         self._gravando_em = None
         texto = self._esperar_texto(uia, campo)
         if not texto or texto == self._texto_inicial:

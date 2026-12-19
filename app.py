@@ -24,6 +24,7 @@ from win_input import (MEDIA_KEYS, NAME_TO_VK, USAGES_WITH_VK, VOLUME_KEYS, Inpu
                        foreground_app, send_hotkey, tap_key, usage_to_key)
 from input_service import InputServiceClient
 from ditado import Ditado
+from bandeja import MOD_ALT, MOD_CONTROL, Bandeja, arquivo_do_icone
 import fala
 
 ECHO_MS = 150        # notificações repetidas do mesmo comando chegam dentro desse intervalo
@@ -61,6 +62,8 @@ class App(tk.Tk):
         self.last_volabs = ("", -100000)           # (gesto de volume, horário) para filtrar o eco
         self.last_slow = 0
         self.voice = Voice()
+        self.comandos: queue.Queue = queue.Queue()   # chamadas vindas do ícone e dos atalhos (outra thread)
+        self.pausado = False
         self.ditado = Ditado(lambda s: self.events.put(InputEvent("status", key="ditado", detail=s)),
                              ler=lambda t: fala.anunciar("Para conferir: " + t),
                              destino=fala.ultima_conversa, destino_usado=fala.esquecer_conversa,
@@ -87,18 +90,23 @@ class App(tk.Tk):
             self.add_raw("SISTEMA", "volume", "", "", self.status["volume"])
 
         self.load_mapping(first=True)
+        self._iniciar_bandeja()
+        self.atualizar_painel()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(15, self.pump)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         scale = self.winfo_fpixels("1i") / 96
-        self.geometry(f"{int(1280 * scale)}x{int(820 * scale)}")
+        self._scale = scale
+        self._build_painel()
+        self.tec = tk.Frame(self)  # detalhes técnicos: escondidos até pedir
+        self._geometria_simples()
         style = ttk.Style(self)
         style.configure("Treeview", rowheight=int(20 * scale))
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
 
-        top = ttk.Frame(self, padding=6)
+        top = ttk.Frame(self.tec, padding=6)
         top.pack(side="top", fill="x")
         row1 = ttk.Frame(top)
         row1.pack(fill="x")
@@ -125,8 +133,6 @@ class App(tk.Tk):
         self.var_hold = tk.IntVar(value=700)
         ttk.Spinbox(row2, from_=300, to=3000, increment=50, width=6, textvariable=self.var_hold,
                     command=self._sync_timing).pack(side="left")
-        tk.Button(row2, text="Configurações", command=self.abrir_configuracoes, font=("Segoe UI", 14, "bold"),
-                  fg="#000000", bg="#FFD54A", relief="flat", padx=12).pack(side="left", padx=(8, 0))
         for text, cmd in (("Editar mapeamento", self.edit_mapping), ("Recarregar", lambda: self.load_mapping(True)),
                           ("Exportar perfil", self.export_profile), ("Abrir pasta de logs", lambda: os.startfile(LOG_DIR)),
                           ("Limpar", self.clear)):
@@ -135,13 +141,13 @@ class App(tk.Tk):
         help_text = ("Como descobrir o seu fone: deixe sem captura e aperte cada botão 1x, 2x, 3x e segurando, um gesto por vez, "
                      "com uma pausa entre eles. 'Eventos brutos' mostra o que chegou ao Windows e de qual dispositivo; "
                      "'Gestos' mostra o que o app entendeu e a ação executada. Depois use 'Exportar perfil' e 'Editar mapeamento'.")
-        tk.Label(self, text=help_text, bg="#f5f5f0", fg="#464646", justify="left", anchor="w",
+        tk.Label(self.tec, text=help_text, bg="#f5f5f0", fg="#464646", justify="left", anchor="w",
                  wraplength=int(1250 * scale), padx=8, pady=4).pack(side="top", fill="x")
 
         self.status_var = tk.StringVar()
-        ttk.Label(self, textvariable=self.status_var, relief="sunken", anchor="w", padding=(6, 2)).pack(side="bottom", fill="x")
+        ttk.Label(self.tec, textvariable=self.status_var, relief="sunken", anchor="w", padding=(6, 2)).pack(side="bottom", fill="x")
 
-        main = ttk.PanedWindow(self, orient="vertical")
+        main = ttk.PanedWindow(self.tec, orient="vertical")
         main.pack(fill="both", expand=True, padx=4, pady=4)
         self.tv_raw = self._table(main, "Eventos brutos (o que o Windows recebeu)",
                                   [("Hora", 95), ("Origem", 75), ("Tecla / evento", 160), ("Estado", 65),
@@ -176,6 +182,188 @@ class App(tk.Tk):
         sb.pack(side="right", fill="y")
         tv.pack(side="left", fill="both", expand=True)
         return tv
+
+    # ------------------------------------------------------------------ painel simples
+    FUNDO, CARTAO, TEXTO, DICA, DESTAQUE, BOTAO2 = "#15161A", "#202229", "#F2F2F2", "#B9BDC7", "#FFC940", "#2A2D36"
+
+    def _build_painel(self) -> None:
+        F, C = self.FUNDO, self.CARTAO
+        self.configure(bg=F)
+        p = tk.Frame(self, bg=F, padx=24, pady=18)
+        p.pack(side="top", fill="x")
+        tk.Label(p, text="Botões do fone", font=("Segoe UI", 20, "bold"), fg=self.TEXTO, bg=F).pack(anchor="w")
+        cart = tk.Frame(p, bg=C, padx=18, pady=14, highlightthickness=1, highlightbackground="#30333C")
+        cart.pack(fill="x", pady=(10, 10))
+        self.lbl_estado = tk.Label(cart, font=("Segoe UI", 16, "bold"), bg=C, anchor="w")
+        self.lbl_estado.pack(fill="x")
+        self.lbl_leitura = tk.Label(cart, font=("Segoe UI", 13), fg=self.TEXTO, bg=C, anchor="w")
+        self.lbl_leitura.pack(fill="x", pady=(4, 0))
+        self.lbl_saida = tk.Label(cart, font=("Segoe UI", 12), fg=self.DICA, bg=C, anchor="w")
+        self.lbl_saida.pack(fill="x", pady=(2, 0))
+
+        linha = tk.Frame(p, bg=F)
+        linha.pack(fill="x")
+        self.bt_pausa = self._botao(linha, "", self.alternar_pausa, principal=True)
+        self.bt_pausa.pack(side="left")
+        self.bt_leitura = self._botao(linha, "", self.alternar_leitura_app)
+        self.bt_leitura.pack(side="left", padx=(10, 0))
+        self._botao(linha, "Configurações", self.abrir_configuracoes).pack(side="left", padx=(10, 0))
+        self._botao(linha, "Esconder perto do relógio", self.esconder).pack(side="left", padx=(10, 0))
+
+        tk.Label(p, text="Atalhos de teclado:  Ctrl+Alt+F falar ou enviar  ·  Ctrl+Alt+S calar a leitura  ·  "
+                         "Ctrl+Alt+L ligar/desligar a leitura  ·  Ctrl+Alt+R repetir  ·  Ctrl+Alt+A ativar ou pausar o app",
+                 font=("Segoe UI", 12), fg=self.DICA, bg=F, anchor="w", justify="left", wraplength=900
+                 ).pack(fill="x", pady=(14, 0))
+        rod = tk.Frame(p, bg=F)
+        rod.pack(fill="x", pady=(10, 0))
+        self.bt_detalhes = tk.Button(rod, text="Mostrar detalhes técnicos", command=self.alternar_detalhes,
+                                     font=("Segoe UI", 12, "underline"), fg=self.DICA, bg=F, activebackground=F,
+                                     activeforeground=self.TEXTO, relief="flat", bd=0, cursor="hand2")
+        self.bt_detalhes.pack(side="left")
+        tk.Label(rod, text="Fechar no X pergunta se esconde ou encerra.", font=("Segoe UI", 12), fg=self.DICA,
+                 bg=F).pack(side="right")
+
+    def _botao(self, pai, texto, cmd, principal: bool = False) -> tk.Button:
+        cor, letra = (self.DESTAQUE, "#000000") if principal else (self.BOTAO2, self.TEXTO)
+        return tk.Button(pai, text=texto, command=cmd, font=("Segoe UI", 13), fg=letra, bg=cor,
+                         activebackground="#FFD873" if principal else "#30333C", activeforeground=letra,
+                         relief="flat", bd=0, padx=16, pady=8, cursor="hand2")
+
+    def _geometria_simples(self) -> None:
+        s = self._scale
+        self.geometry(f"{int(980 * s)}x{int(375 * s)}")
+
+    def alternar_detalhes(self) -> None:
+        if self.tec.winfo_ismapped():
+            self.tec.pack_forget()
+            self.bt_detalhes.config(text="Mostrar detalhes técnicos")
+            self._geometria_simples()
+        else:
+            self.tec.pack(side="top", fill="both", expand=True)
+            self.bt_detalhes.config(text="Esconder detalhes técnicos")
+            s = self._scale
+            self.geometry(f"{int(1280 * s)}x{int(980 * s)}")
+
+    def atualizar_painel(self) -> None:
+        if self.pausado:
+            self.lbl_estado.config(text="⏸  Pausado: o fone volta a ser só play/pausa", fg="#FFB4A8")
+            self.bt_pausa.config(text="▶  Retomar")
+        else:
+            self.lbl_estado.config(text="●  Ativo: o fone controla o Claude", fg="#8FE3A8")
+            self.bt_pausa.config(text="⏸  Pausar tudo")
+        ligada = fala.leitura_ligada()
+        self.lbl_leitura.config(text="Leitura das respostas em voz alta: " + ("ligada" if ligada else "desligada"))
+        self.bt_leitura.config(text="Desligar a leitura" if ligada else "Ligar a leitura")
+        nome = self.volume.device_name if self.volume else "?"
+        fone = self.volume is not None and self.volume.is_headphone
+        self.lbl_saida.config(text=f"Som saindo em: {nome}" + ("  (fone)" if fone else "  (não é fone)"))
+        try:
+            self.bandeja.atualizar()
+        except AttributeError:
+            pass
+
+    def dica_bandeja(self) -> str:
+        estado = "pausado" if self.pausado else "ativo"
+        leitura = "leitura ligada" if fala.leitura_ligada() else "leitura desligada"
+        return f"Botões do fone: {estado}, {leitura}"
+
+    def alternar_pausa(self) -> None:
+        self.pausado = not self.pausado
+        if self.pausado:
+            self._captura_antes = self.var_media.get()
+            self.var_media.set(False)
+            if self.ditado.gravando:
+                self.ditado.cancelar()
+            fala.parar()
+        else:
+            self.var_media.set(getattr(self, "_captura_antes", True))
+        self._sync_capture()
+        self.add_raw("SISTEMA", "pausa", "", "", "app pausado" if self.pausado else "app retomado")
+        self.atualizar_painel()
+
+    def alternar_leitura_app(self) -> None:
+        ligada = fala.alternar_leitura()
+        self.add_raw("SISTEMA", "leitura", "", "", "leitura ligada" if ligada else "leitura desligada")
+        self.atualizar_painel()
+        if ligada:
+            fala.anunciar("Leitura ligada.")
+
+    def atalho_falar(self) -> None:
+        if self.pausado:
+            return
+        if self.ditado.conferindo or self.ditado.gravando:
+            fala.parar()
+            self.ditado.alternar()
+        elif fala.esta_falando():
+            fala.parar()
+        else:
+            self.ditado.alternar()
+
+    def esconder(self) -> None:
+        self.withdraw()
+
+    def mostrar(self) -> None:
+        self.deiconify()
+        self.state("normal")
+        self.lift()
+        self.focus_force()
+
+    def _iniciar_bandeja(self) -> None:
+        def no_app(f):
+            self.comandos.put(f)
+        menu = [
+            ("Abrir a janela", self.mostrar, None),
+            None,
+            ("Botões do fone ativos", self.alternar_pausa, lambda: not self.pausado),
+            ("Ler as respostas em voz alta", self.alternar_leitura_app, fala.leitura_ligada),
+            ("Calar a leitura agora", fala.parar, None),
+            ("Configurações", self.abrir_configuracoes, None),
+            None,
+            ("Encerrar o app", self.encerrar, None),
+        ]
+        atalhos = [
+            (MOD_CONTROL | MOD_ALT, ord("F"), self.atalho_falar),        # Ctrl+Alt+F: falar ou enviar
+            (MOD_CONTROL | MOD_ALT, ord("S"), fala.parar),
+            (MOD_CONTROL | MOD_ALT, ord("L"), self.alternar_leitura_app),
+            (MOD_CONTROL | MOD_ALT, ord("R"), fala.repetir),
+            (MOD_CONTROL | MOD_ALT, ord("A"), self.alternar_pausa),       # Ctrl+Alt+A: ativar ou pausar
+        ]
+        self.bandeja = Bandeja(self.dica_bandeja, lambda: not self.pausado, self.mostrar, menu, atalhos, no_app)
+        if self.bandeja.atalhos_falharam:
+            self.add_raw("AVISO", "atalhos", "", "", f"atalhos já usados por outro programa: {self.bandeja.atalhos_falharam}")
+        try:
+            self.iconbitmap(arquivo_do_icone(True))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _perguntar_ao_fechar(self) -> None:
+        F, C = self.FUNDO, self.CARTAO
+        d = tk.Toplevel(self, bg=F, padx=24, pady=20)
+        d.title("Fechar")
+        d.transient(self)
+        d.resizable(False, False)
+        tk.Label(d, text="O que você quer fazer?", font=("Segoe UI", 16, "bold"), fg=self.TEXTO, bg=F).pack(anchor="w")
+        tk.Label(d, text="Escondido, o app continua funcionando e fica num ícone perto do relógio.\n"
+                         "Encerrado, ele para de ouvir os botões e de ler as respostas.",
+                 font=("Segoe UI", 12), fg=self.DICA, bg=F, justify="left").pack(anchor="w", pady=(6, 12))
+        lembrar = tk.BooleanVar(value=False)
+        tk.Checkbutton(d, text="  Lembrar a minha escolha", variable=lembrar, font=("Segoe UI", 12), fg=self.TEXTO,
+                       bg=F, selectcolor="#2F5DA8", activebackground=F, activeforeground=self.TEXTO).pack(anchor="w")
+
+        def escolher(qual: str) -> None:
+            if lembrar.get():
+                fala.salvar_config(ao_fechar=qual)
+            d.destroy()
+            self.esconder() if qual == "bandeja" else self.encerrar()
+
+        linha = tk.Frame(d, bg=F)
+        linha.pack(fill="x", pady=(16, 0))
+        self._botao(linha, "Esconder perto do relógio", lambda: escolher("bandeja"), principal=True).pack(side="left")
+        self._botao(linha, "Encerrar o app", lambda: escolher("encerrar")).pack(side="left", padx=(10, 0))
+        self._botao(linha, "Cancelar", d.destroy).pack(side="left", padx=(10, 0))
+        d.bind("<Escape>", lambda e: d.destroy())
+        d.grab_set()
+        d.focus_force()
 
     def abrir_configuracoes(self) -> None:
         import configuracoes
@@ -220,6 +408,11 @@ class App(tk.Tk):
                 except queue.Empty:
                     break
                 self.handle_event(ev)
+            while True:
+                try:
+                    self.comandos.get_nowait()()
+                except queue.Empty:
+                    break
             now = now_ms()
             self.poll_volume(now)
             self.engine.tick(now)
@@ -231,6 +424,7 @@ class App(tk.Tk):
         self.after(15, self.pump)
 
     def slow_tasks(self) -> None:
+        self.atualizar_painel()
         if not self.input.alive():
             self.add_raw("AVISO", "serviço de escuta", "", "", "o serviço parou; reiniciando")
             self.input.start()
@@ -416,6 +610,9 @@ class App(tk.Tk):
 
     def on_gesture(self, g: Gesture) -> None:
         device = self.gesture_device(g)
+        if self.pausado:
+            self.write_log("GESTO", "", g.name, f"{g.taps} toque(s)", device, "app pausado: ignorado")
+            return
         try:
             programa = foreground_app().exe
         except Exception:  # noqa: BLE001
@@ -430,8 +627,8 @@ class App(tk.Tk):
         elif self.ditado.conferindo and eh_ditado:
             fala.parar()  # se estiver lendo o texto para conferir, cala e envia
             done, pass_through = self.run_actions(rule, g, device)
-        elif g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
-            # Enquanto o app lê uma resposta, um toque no play só faz calar a leitura.
+        elif g.name in ("PLAY_PAUSE.x1", "NEXT.x1", "PREV.x1") and fala.esta_falando():
+            # Enquanto o app lê uma resposta, um toque no play, próxima ou anterior só faz calar a leitura.
             fala.parar()
             rule, done, pass_through = None, "parou a leitura da resposta", False
         else:
@@ -617,6 +814,27 @@ class App(tk.Tk):
                             f"Mapeamento: {len(self.rules.rules)} regra(s){errs}")
 
     def on_close(self) -> None:
+        """O X da janela: esconde perto do relógio ou encerra, como a pessoa escolher."""
+        escolha = fala.config().get("ao_fechar", "perguntar")
+        if escolha == "bandeja":
+            self.esconder()
+        elif escolha == "encerrar":
+            self.encerrar()
+        else:
+            self._perguntar_ao_fechar()
+
+    def encerrar(self) -> None:
+        """Para tudo: escuta dos botões, leitura em voz alta, ditado e o ícone."""
+        try:
+            if self.ditado.gravando:
+                self.ditado.cancelar()
+            fala.parar()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.bandeja.remover()
+        except Exception:  # noqa: BLE001
+            pass
         self.input.stop()
         self.log.close()
         self.destroy()
@@ -636,6 +854,7 @@ def ja_esta_aberto() -> bool:
     u32 = ctypes.windll.user32
     hwnd = u32.FindWindowW(None, TITULO_JANELA)
     if hwnd:
+        u32.ShowWindow(hwnd, 5)  # SW_SHOW (pode estar escondida no ícone)
         u32.ShowWindow(hwnd, 9)  # SW_RESTORE
         u32.SetForegroundWindow(hwnd)
     return True
@@ -654,7 +873,7 @@ def main() -> int:
         app.var_media.set(True)
         app.after(500, app._sync_capture)
     if "--minimizado" in sys.argv:
-        app.after(800, app.iconify)  # abre com o Windows sem ficar na frente
+        app.after(800, app.esconder)  # abre com o Windows direto no ícone perto do relógio
     app.mainloop()
     return 0
 
