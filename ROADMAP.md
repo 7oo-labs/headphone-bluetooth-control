@@ -80,6 +80,7 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 - [ ] **6b. Outros controles, com ou sem fone**:
   - [x] ler as respostas "sempre" ou "só com fone conectado" (configurações);
   - [~] modo "sem fone": já há atalhos de teclado; falta escolher as teclas na tela;
+  - [ ] escolher as teclas de atalho na tela, com um campo que "grava" a combinação apertada;
   - controles de jogo (Xbox e similares, via XInput) e joysticks genéricos (via Raw Input/HID), com os mesmos
     gestos (1x, 2x, segurar) e as mesmas ações, escolhidas na tela (ex.: botão A = falar, B = calar).
 - [ ] **7. IA local olhando a tela**: só para telas imprevistas (OCR + modelo de visão leve, ex. via Ollama).
