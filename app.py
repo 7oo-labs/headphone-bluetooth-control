@@ -627,10 +627,14 @@ class App(tk.Tk):
         elif self.ditado.conferindo and eh_ditado:
             fala.parar()  # se estiver lendo o texto para conferir, cala e envia
             done, pass_through = self.run_actions(rule, g, device)
-        elif g.name in ("PLAY_PAUSE.x1", "NEXT.x1", "PREV.x1") and fala.esta_falando():
-            # Enquanto o app lê uma resposta, um toque no play, próxima ou anterior só faz calar a leitura.
+        elif g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
+            # Enquanto o app lê: play pausa; play de novo continua de onde parou.
+            pausou = fala.pausar_ou_continuar()
+            rule, done, pass_through = None, "pausou a leitura" if pausou else "continuou a leitura", False
+        elif g.name in ("NEXT.x1", "PREV.x1") and fala.esta_falando():
+            # Próxima ou anterior encerram a leitura (aí o play já pode começar um comando novo).
             fala.parar()
-            rule, done, pass_through = None, "parou a leitura da resposta", False
+            rule, done, pass_through = None, "encerrou a leitura da resposta", False
         else:
             done, pass_through = self.run_actions(rule, g, device)
         captured = self.is_captured(g.key)

@@ -137,12 +137,18 @@ class VozWindows:
         # SAPI: +10 ≈ 3x mais rápido, -10 ≈ 3x mais devagar
         self.sp.Rate = max(-10, min(10, round(10 * math.log(velocidade) / math.log(3))))
 
-    def falar(self, texto: str, parar: Parar) -> None:
+    def falar(self, texto: str, parar: Parar, pausado: Parar = lambda: False) -> None:
         self.sp.Speak(texto, 1)  # assíncrono
+        em_pausa = False
         while not self.sp.WaitUntilDone(100):
             if parar():
+                if em_pausa:
+                    self.sp.Resume()
                 self.sp.Speak("", 3)  # descarta o resto
                 return
+            if pausado() != em_pausa:
+                em_pausa = not em_pausa
+                self.sp.Pause() if em_pausa else self.sp.Resume()
 
 
 class VozEdge:
@@ -169,10 +175,11 @@ class VozEdge:
         except OSError:
             pass
 
-    def falar(self, texto: str, parar: Parar) -> None:
+    def falar(self, texto: str, parar: Parar, pausado: Parar = lambda: False) -> None:
         """O serviço de voz às vezes gera mais devagar do que a fala: por isso prepara até 3 pedaços ao
         mesmo tempo, e já abre o próximo áudio enquanto o atual toca (abrir leva ~0,2 s)."""
         from concurrent.futures import ThreadPoolExecutor
+        em_pausa = False
         os.makedirs(self.pasta, exist_ok=True)
         pedacos = dividir_rapido(texto)
         arqs = [os.path.join(self.pasta, f"voz-{os.getpid()}-{time.time_ns()}-{i}.mp3") for i in range(len(pedacos))]
@@ -193,7 +200,7 @@ class VozEdge:
                     time.sleep(0.05)
                 if not tarefas[i].done() or tarefas[i].exception():
                     # serviço lento ou sem internet: só o que falta vai na voz do Windows
-                    VozWindows("Maria", self.velocidade).falar(" ".join(pedacos[i:]), parar)
+                    VozWindows("Maria", self.velocidade).falar(" ".join(pedacos[i:]), parar, pausado)
                     return
                 if i not in abertos:
                     self._abrir(arqs[i], aliases[i])
@@ -204,6 +211,11 @@ class VozEdge:
                     if parar():
                         self._mci(f"stop {aliases[i]}", None, 0, None)
                         return
+                    if pausado() != em_pausa:
+                        em_pausa = not em_pausa
+                        self._mci(f"{'pause' if em_pausa else 'resume'} {aliases[i]}", None, 0, None)
+                    if em_pausa:
+                        continue
                     j = i + 1
                     if j < len(pedacos) and j not in abertos and tarefas[j].done() and not tarefas[j].exception():
                         self._abrir(arqs[j], aliases[j])

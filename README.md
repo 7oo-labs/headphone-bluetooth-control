@@ -72,7 +72,8 @@ python -m unittest -v test_core
 - **Fechar no X**: pergunta se esconde perto do relógio (continua funcionando) ou encerra (para tudo:
   botões, leitura e ditado). A escolha pode ser lembrada; dá para mudar nas Configurações.
 - **Pausar tudo**: o fone volta a ser só play/pausa e nada é lido, até você retomar.
-- **Calar a leitura**: um toque em play, próxima ou anterior enquanto o app lê.
+- **Durante a leitura**: um toque no play pausa; outro toque continua de onde parou. Próxima ou anterior
+  encerram a leitura (aí o play já começa um comando novo).
 
 | Atalho | O que faz |
 |---|---|
@@ -89,7 +90,7 @@ Com o app aberto (pelo `iniciar.cmd`, que já liga a captura) e a janela do Clau
 1. **Um toque no play**: toca um sinal curto e o ditado do próprio Claude liga. Fale.
 2. **Outro toque no play**: o ditado desliga, o app espera o texto aparecer no campo e envia. Toca um sinal de
    "enviado". Se nenhum texto chegar, toca o sinal de aviso e nada é enviado.
-3. Se o Claude estiver lendo uma resposta, o toque no play só cala a leitura.
+3. Se o app estiver lendo uma resposta, o play pausa a leitura. Para encerrar e falar, toque em próxima ou anterior.
 4. **Quer conferir antes?** Durante o ditado, aperte qualquer outro botão (próxima, volume…). O ditado para sem
    enviar, toca um sinal grave e o texto é lido para você. Um toque no play envia. Se você mudar o texto, o
    play volta a ser "começar a falar".

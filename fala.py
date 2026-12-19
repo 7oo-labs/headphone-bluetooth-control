@@ -217,7 +217,32 @@ def anunciar(texto: str) -> None:
     iniciar_narrador()
 
 
+ARQ_PAUSA = os.path.join(PASTA, "pausa")
+
+
+def _pausado() -> bool:
+    return os.path.exists(ARQ_PAUSA)
+
+
+def pausar_ou_continuar() -> bool:
+    """Play durante a leitura: pausa; de novo, continua de onde parou. Devolve True se ficou pausado."""
+    if _pausado():
+        _tirar_pausa()
+        return False
+    os.makedirs(PASTA, exist_ok=True)
+    open(ARQ_PAUSA, "w").close()
+    return True
+
+
+def _tirar_pausa() -> None:
+    try:
+        os.remove(ARQ_PAUSA)
+    except OSError:
+        pass
+
+
 def parar() -> None:
+    _tirar_pausa()
     _limpar_fila()
     if _narrador_aberto():
         os.makedirs(PASTA, exist_ok=True)
@@ -275,11 +300,11 @@ class _Vozes:
 
     def falar(self, texto: str) -> None:
         try:
-            self.atual().falar(texto, _pediu_parar)
+            self.atual().falar(texto, _pediu_parar, _pausado)
         except Exception:  # noqa: BLE001 — sem internet, voz não instalada...: usa a voz do Windows
             self._chave = None
             if not _pediu_parar():
-                self.reserva().falar(texto, _pediu_parar)
+                self.reserva().falar(texto, _pediu_parar, _pausado)
 
 
 def _limpar_audios() -> None:
@@ -317,6 +342,7 @@ def _atender_fila(voz: _Vozes) -> None:
             # o sinal toca ao mesmo tempo em que a voz já começa a preparar o 1º trecho
             threading.Thread(target=sons.tocar, args=(msg["tipo"],), daemon=True).start()
         if not _pediu_parar():
+            _tirar_pausa()  # uma pausa esquecida de antes não segura a resposta nova
             open(ARQ_FALANDO, "w").close()
             try:
                 voz.falar(msg["texto"])
