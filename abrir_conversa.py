@@ -15,12 +15,15 @@ import time
 from ctypes import wintypes as wt
 
 PROGRAMAS = {"claude": ("claude.exe",), "codex": ("chatgpt.exe", "codex.exe"), "antigravity": ("antigravity.exe",)}
+NAVEGADORES = {"Chrome": "chrome.exe", "MSEdge": "msedge.exe", "Microsoft.MicrosoftEdge": "msedge.exe",
+               "Brave": "brave.exe", "Firefox": "firefox.exe"}
 NAO_ACHEI = "Não achei essa conversa. Abri só o programa."
 NAO_ABERTO = "O programa dessa conversa não está aberto."
 _ID = re.compile(r"[0-9a-fA-F-]{20,64}")
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 u32.GetWindowTextLengthW.argtypes = [wt.HWND]
+u32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
 u32.IsWindowVisible.argtypes = [wt.HWND]
 u32.IsIconic.argtypes = [wt.HWND]
 u32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
@@ -29,7 +32,18 @@ u32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
 _ENUM = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
 
+def _titulo_da_janela(h) -> str:
+    n = u32.GetWindowTextLengthW(h) + 1
+    b = ctypes.create_unicode_buffer(n)
+    u32.GetWindowTextW(h, b, n)
+    return b.value
+
+
 def janela_do_programa(app: str) -> int | None:
+    return next(iter(janelas_do_programa(PROGRAMAS.get(app, ()))), None)
+
+
+def janelas_do_programa(executaveis: tuple) -> list[int]:
     from som_em_uso import _nome_do_programa
     achadas: list[int] = []
 
@@ -37,11 +51,11 @@ def janela_do_programa(app: str) -> int | None:
         if u32.IsWindowVisible(h) and u32.GetWindowTextLengthW(h):
             pid = wt.DWORD()
             u32.GetWindowThreadProcessId(h, ctypes.byref(pid))
-            if _nome_do_programa(pid.value) in PROGRAMAS.get(app, ()):
+            if _nome_do_programa(pid.value) in executaveis:
                 achadas.append(h)
         return True
     u32.EnumWindows(_ENUM(ver), 0)
-    return achadas[0] if achadas else None
+    return achadas
 
 
 def trazer_para_frente(hwnd: int) -> None:
@@ -126,9 +140,33 @@ def _pela_lista(hwnd: int, sessao: str, titulo: str) -> bool:
 
 # --------------------------------------------------------------------------- abrir
 
+def _abrir_programa(chave: str, nome: str) -> str:
+    """Notificação de outro programa: traz a janela dele. Nunca abre um endereço que veio na notificação."""
+    id_, _, site = chave.partition("|")
+    exe = next((e for p, e in NAVEGADORES.items() if id_.startswith(p)), None)
+    if exe:
+        janelas = janelas_do_programa((exe,))
+        hwnd = next((j for j in janelas if nome and nome.lower() in _titulo_da_janela(j).lower()), None) \
+            or (janelas[0] if janelas else None)
+        if not hwnd:
+            return NAO_ABERTO
+        trazer_para_frente(hwnd)
+        return ""
+    if re.fullmatch(r"[\w.\-]+![\w.\-]+", id_):  # programa da loja: o Windows sabe abrir pelo nome dele
+        try:
+            os.startfile("shell:AppsFolder\\" + id_)
+            return ""
+        except OSError:
+            pass
+    return "Não sei abrir esse programa. Procure por ele na barra de tarefas."
+
+
 def abrir(msg: dict) -> str:
     """Devolve "" se deu certo, ou uma frase curta para mostrar à pessoa."""
     app = msg.get("app") or "claude"
+    if app not in PROGRAMAS:
+        u32.AllowSetForegroundWindow(0xFFFFFFFF)
+        return _abrir_programa(app, msg.get("nome") or "")
     u32.AllowSetForegroundWindow(0xFFFFFFFF)  # deixa o outro programa vir para a frente
     endereco = link(msg)
     if endereco:

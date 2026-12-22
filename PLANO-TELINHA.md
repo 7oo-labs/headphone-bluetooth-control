@@ -7,7 +7,9 @@ Regra para quem usa: **"Se ficou esperando, só fala quando você apertar play."
 ## Falta provar no uso real
 
 - [ ] Botão "Abrir" no Claude, no Codex e no Antigravity (os endereços existem, mas nenhum foi aberto ainda).
-- [ ] Codex e Antigravity chamando o gancho `Stop` de verdade. Há relatos públicos de ganchos que não disparam.
+- [ ] Codex e Antigravity lidos no uso real, pelos avisos do Windows (`notificacoes.py`) ou pelo gancho `Stop`.
+  Há relatos públicos de ganchos que não disparam.
+- [ ] Avisos de outros programas e sites (ex.: WhatsApp no Chrome) ligados em Configurações → Programas.
 - [ ] Uma chamada de verdade (WhatsApp, Meet) e o modo de voz ao vivo do Claude.
 - [ ] O balãozinho visto pela Lupa do Windows.
 - [ ] Play do fone com respostas esperando.
@@ -27,5 +29,8 @@ Regra para quem usa: **"Se ficou esperando, só fala quando você apertar play."
 - **"Abrir" usa o número da conversa, nunca só o título:** `claude://code/continue?session=local_…` (não documentado),
   `codex://threads/<id>` (documentado) e, no Antigravity, o item da lista lateral que termina em `/c/<id>`.
 - **Codex:** o gancho fica em arquivo próprio, sem tocar no `notify`, e precisa ser aprovado uma vez no programa.
+- **Avisos do Windows:** lidos do banco `wpndatabase.db`, só para leitura. A porta oficial
+  (`UserNotificationListener`) depende da permissão da pessoa e, ao que parece, de um programa empacotado.
+- **Avisos de outros programas** nunca usam a voz online e vêm desligados: podem trazer mensagens particulares.
 - **Voz:** Codex e Antigravity usam a voz do Windows (sem internet) até a pessoa escolher outra.
 - **Microfone em uso não prova uma chamada.** Por isso o balão só espera; nunca descarta nada.

@@ -63,11 +63,12 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [x] **balãozinho de respostas** (`balao.py`): uma linha por mensagem, com play/pausa, linha do tempo, "Abrir"
     (vai até a conversa) e limpar; semáforo verde/amarelo/vermelho; espera sozinho com o microfone em uso ou
     outro som tocando; lugar e tempo de guardar configuráveis;
-  - [~] Codex e Antigravity: o gancho `Stop` já é entendido (`gancho_claude.py --app ...`), sem mexer no `notify`
-    do Codex. Falta confirmar que os dois programas chamam o gancho de verdade;
+  - [~] Codex e Antigravity: lidos pelos avisos do Windows (`notificacoes.py`) e, como segundo caminho, pelo gancho
+    `Stop` (`gancho_claude.py --app ...`), sem mexer no `notify` do Codex. Falta confirmar no uso real;
   - [ ] balãozinho em outro formato: um botão flutuante pequeno, com poucos comandos (como o Wispr Flow);
-  - [ ] **leitor geral de notificações**: receber as notificações do Windows de outros programas e ler do mesmo jeito,
-    com escolha de quais programas entram;
+  - [~] **leitor geral de notificações**: avisos de outros programas e de cada site do navegador, com uma chave para
+    cada um em Configurações → Programas (desligados até a pessoa ligar). Falta testar no uso real;
+  - [ ] avisos: regra por pessoa ou grupo, e trocar o banco do Windows pela porta oficial quando houver instalador;
   - outros apps: ler o texto pela API de acessibilidade;
   - [x] escolha de voz: Windows (offline) ou 5 vozes naturais (online), velocidade ajustável, troca pelo fone;
   - [x] lê a resposta inteira; respostas longas começam com "Resposta longa, cerca de N minutos";

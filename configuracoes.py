@@ -10,6 +10,7 @@ import tkinter as tk
 
 import fala
 import iniciar_com_windows
+import notificacoes
 import vozes
 
 FAMILIA = "Segoe UI"
@@ -40,6 +41,15 @@ LUGARES = [("direita-baixo", "Embaixo, à direita (perto do relógio)"), ("direi
 TEMPOS = [(0, "Na hora"), (5, "Depois de 5 minutos"), (30, "Depois de 30 minutos"), (-1, "Só quando eu limpar")]
 
 
+ABA_PROGRAMAS = 1
+ALTURA_PROGRAMAS = 330  # a lista rola por dentro: a janela não cresce com muitos programas
+
+
+def _encurtar(texto: str, maximo: int = 44) -> str:
+    """Um endereço enorme não pode alargar a janela; o fim (de que site é) continua à vista."""
+    return texto if len(texto) <= maximo else texto[:14] + "…" + texto[-(maximo - 15):]
+
+
 class Configuracoes(tk.Toplevel):
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master)
@@ -60,7 +70,8 @@ class Configuracoes(tk.Toplevel):
         corpo.grid_columnconfigure(0, weight=1)
         self.var_aba = tk.IntVar(value=0)
         self._abas: list[tk.Frame] = []
-        for i, (nome, montar) in enumerate((("Respostas", self._aba_respostas), ("Balãozinho", self._aba_balao),
+        for i, (nome, montar) in enumerate((("Respostas", self._aba_respostas), ("Programas", self._aba_programas),
+                                            ("Balãozinho", self._aba_balao),
                                             ("Voz", self._aba_voz), ("Fone e conversa", self._aba_fone))):
             tk.Radiobutton(faixa, text=nome, variable=self.var_aba, value=i, indicatoron=False, font=F_TITULO,
                            command=self._mostrar_aba, fg=TEXTO, bg=CARTAO, selectcolor=SELECIONADO,
@@ -92,6 +103,8 @@ class Configuracoes(tk.Toplevel):
 
     def _mostrar_aba(self) -> None:
         self._abas[self.var_aba.get()].tkraise()
+        if self.var_aba.get() == ABA_PROGRAMAS and len(self._abas) > ABA_PROGRAMAS:
+            self._listar_programas()
 
     def _acompanhar(self) -> None:
         """O sinal e o lugar também mudam pelo balãozinho e pelos atalhos: a tela acompanha."""
@@ -130,6 +143,73 @@ class Configuracoes(tk.Toplevel):
             self._opcao(bloco, self.var_sem_fone, valor, texto,
                         lambda: fala.salvar_config(ler_sem_fone=self.var_sem_fone.get()))
 
+    def _aba_programas(self, esq: tk.Frame, dir_: tk.Frame) -> None:
+        bloco = self._cartao(esq, "Inteligências artificiais")
+        for chave, texto in (("claude", "Claude"), ("codex", "Codex"), ("antigravity", "Antigravity")):
+            self._programa(bloco, chave, texto)
+        self._dica(bloco, "Quando uma delas termina, a resposta entra no balãozinho.")
+
+        bloco = self._cartao(esq, "Como funciona")
+        self._dica(bloco, "Os avisos que aparecem no canto do Windows podem ser lidos aqui. No navegador, cada site "
+                          "tem a sua chave.", topo=False)
+        self._dica(bloco, "Eles são lidos pela voz do Windows: o texto não sai do seu computador.")
+
+        bloco = self._cartao(dir_, "Avisos de outros programas")
+        area = tk.Frame(bloco, bg=CARTAO)
+        area.pack(fill="x")
+        alto = round(ALTURA_PROGRAMAS * self.winfo_fpixels("1i") / 96)
+        self._rolagem = tk.Canvas(area, bg=CARTAO, height=alto, width=100, highlightthickness=0, bd=0)
+        self._barra = tk.Scrollbar(area, orient="vertical", command=self._rolagem.yview)
+        self._rolagem.configure(yscrollcommand=self._barra.set)
+        self._rolagem.pack(side="left", fill="both", expand=True)
+        self._lista = tk.Frame(self._rolagem, bg=CARTAO)
+        quadro = self._rolagem.create_window(0, 0, window=self._lista, anchor="nw")
+        self._rolagem.bind("<Configure>", lambda e: self._rolagem.itemconfigure(quadro, width=e.width))
+        self._lista.bind("<Configure>", lambda e: self._ajustar_rolagem())
+        self.bind("<MouseWheel>", self._rolar)
+
+    def _programa(self, pai, chave: str, texto: str) -> None:
+        var = tk.BooleanVar(value=fala.programa_ligado(chave))
+        self._vars_programas = getattr(self, "_vars_programas", {})
+        self._vars_programas[chave] = var
+        b = self._marcar(pai, var, _encurtar(texto), lambda: fala.ligar_programa(chave, var.get()))
+        b.bind("<FocusIn>", lambda e: self._mostrar_linha(b), add="+")
+
+    def _ajustar_rolagem(self) -> None:
+        self._rolagem.configure(scrollregion=(0, 0, 1, self._lista.winfo_reqheight()))
+        if self._lista.winfo_reqheight() > self._rolagem.winfo_reqheight():
+            self._barra.pack(side="right", fill="y")
+        else:
+            self._barra.pack_forget()
+            self._rolagem.yview_moveto(0)
+
+    def _rolar(self, e) -> None:
+        if self.var_aba.get() == ABA_PROGRAMAS and self._barra.winfo_manager():
+            self._rolagem.yview_scroll(-1 if e.delta > 0 else 1, "units")
+
+    def _mostrar_linha(self, b) -> None:
+        """Quem anda pelo teclado sempre vê a linha em que está."""
+        if b.master is not self._lista or not self._barra.winfo_manager():
+            return
+        total, visto = max(1, self._lista.winfo_reqheight()), self._rolagem.winfo_height()
+        topo = self._rolagem.canvasy(0)
+        if b.winfo_y() < topo:
+            self._rolagem.yview_moveto(b.winfo_y() / total)
+        elif b.winfo_y() + b.winfo_height() > topo + visto:
+            self._rolagem.yview_moveto((b.winfo_y() + b.winfo_height() - visto) / total)
+
+    def _listar_programas(self) -> None:
+        for velho in self._lista.winfo_children():
+            velho.destroy()
+        vistos = notificacoes.programas_vistos()
+        vistos.sort(key=lambda p: not fala.programa_ligado(p[0]))  # os ligados primeiro; no mais, os recentes
+        for chave, nome, _ in vistos:
+            onde = notificacoes.onde_aparece(chave)
+            self._programa(self._lista, chave, f"{nome}  ·  {onde}" if onde else nome)
+        self._dica(self._lista, "Um programa novo aparece nesta lista depois do primeiro aviso dele." if vistos else
+                   "Nenhum programa mandou aviso ainda. Assim que um mandar, ele aparece aqui.")
+        self._dica(self._lista, "Se os avisos dele estiverem desligados no Windows, não há o que ler.")
+
     def _aba_balao(self, esq: tk.Frame, dir_: tk.Frame) -> None:
         c = self.c
         bloco = self._cartao(esq, "Onde ele aparece")
@@ -164,7 +244,7 @@ class Configuracoes(tk.Toplevel):
         self._botao(bloco, "▶  Ouvir exemplo", self._exemplo).pack(anchor="w", pady=(10, 0))
         self._mostrar_vel()
 
-        bloco = self._cartao(dir_, "Voz do Codex e do Antigravity")
+        bloco = self._cartao(dir_, "Voz dos outros programas")
         self.var_outros = tk.StringVar(value=c["voz_outros"])
         for valor, texto in (("windows:Maria", "Voz do Windows (não usa a internet)"), ("igual", "A mesma voz do Claude")):
             self._opcao(bloco, self.var_outros, valor, texto, lambda: fala.salvar_config(voz_outros=self.var_outros.get()))
@@ -203,10 +283,22 @@ class Configuracoes(tk.Toplevel):
         setattr(self, "var_" + campo, var)
         self._marcar(pai, var, texto, lambda: fala.salvar_config(**{campo: var.get()}))
 
-    def _marcar(self, pai, var, texto: str, ao_mudar) -> None:
-        tk.Checkbutton(pai, text="  " + texto, variable=var, command=ao_mudar, anchor="w", font=F_TEXTO, fg=TEXTO,
-                       bg=CARTAO, selectcolor=SELECIONADO, activebackground=PASSAR, activeforeground=TEXTO,
-                       highlightthickness=0, bd=0, padx=6, pady=6, cursor="hand2").pack(fill="x")
+    def _marcar(self, pai, var, texto: str, ao_mudar) -> tk.Checkbutton:
+        """Liga e desliga: quadrado grande com ✓ e a faixa azul quando ligado (a caixinha do sistema é pequena demais)."""
+        b = tk.Checkbutton(pai, variable=var, command=ao_mudar, indicatoron=False, anchor="w", justify="left",
+                           font=F_TEXTO, fg=TEXTO, bg=CARTAO, selectcolor=SELECIONADO, activebackground=PASSAR,
+                           activeforeground=TEXTO, relief="flat", offrelief="flat", bd=0, padx=12, pady=7,
+                           highlightthickness=0, cursor="hand2", takefocus=True)
+
+        def mostrar(*_):
+            if b.winfo_exists():
+                b.config(text=("☑   " if var.get() else "☐   ") + texto)
+        var.trace_add("write", mostrar)
+        mostrar()
+        b.pack(fill="x", pady=1)
+        b.bind("<Enter>", lambda e: b.config(bg=PASSAR))
+        b.bind("<Leave>", lambda e: b.config(bg=CARTAO))
+        return b
 
     # ------------------------------------------------------------------
     def _cartao(self, pai, titulo: str) -> tk.Frame:

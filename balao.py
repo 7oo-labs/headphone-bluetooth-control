@@ -19,6 +19,8 @@ from dataclasses import asdict
 
 import fala
 import janela_sem_foco as jsf
+from respostas import NOMES_APPS
+from vozes import VOZ_RESERVA
 
 LARGURA = 372
 ALT_TOPO, ALT_MOTIVO, ALT_LINHA, ALT_RODAPE = 48, 28, 72, 30
@@ -469,8 +471,11 @@ class Balao:
 def _voz_de(msg) -> tuple[str, float]:
     c = fala.config()
     voz = c["voz"]
-    if msg.app not in ("claude", "") and msg.tipo != "info" and c["voz_outros"] != "igual":
-        voz = c["voz_outros"]
+    if msg.app not in ("claude", "") and msg.tipo != "info":
+        if c["voz_outros"] != "igual":
+            voz = c["voz_outros"]
+        if msg.app not in NOMES_APPS and not voz.startswith("windows:"):
+            voz = VOZ_RESERVA  # mensagens de outras pessoas nunca vão para a internet
     return voz, c["velocidade"]
 
 
@@ -505,6 +510,7 @@ def main() -> int:
     import comtypes  # noqa: F401 — importado aqui, na thread principal
     import sons
     from mensagens import Caixa
+    from notificacoes import Leitor
     from som_em_uso import Vigia
     from tocador import Tocador
 
@@ -516,6 +522,7 @@ def main() -> int:
     jsf.devolver_foco(frente)
     tocador = Tocador(fala.PASTA, _voz_de, sinal=sons.tocar)
     vigia = Vigia()
+    leitor = Leitor().comecar()
     caixa = Caixa(tocador, vigia)
     balao = Balao(raiz, caixa, tocador)
     jsf.devolver_foco(frente)
@@ -549,6 +556,7 @@ def main() -> int:
     if fala.arquivos("fila"):
         fala.abrir_balao()
     vigia.parar()
+    leitor.parar()
     return 0
 
 

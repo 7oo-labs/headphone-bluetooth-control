@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import asdict, dataclass, fields
+from difflib import SequenceMatcher
 
 import fala
 from respostas import NOMES_APPS, frase_de_fim
@@ -28,6 +29,9 @@ class Mensagem:
     sessao: str = ""
     destino: str = ""       # número da conversa no app do Claude, quando o gancho sabe
     turno: str = ""
+    nome: str = ""          # como chamar o programa, quando não é uma das IAs
+    origem: str = ""        # "notificacao" quando veio do Windows; vazio quando a IA avisou direto
+    marca: str = ""         # começo da resposta, para reconhecer a mesma vinda pelos dois caminhos
     criado: float = 0.0
     estado: str = NOVA
     ouvida_em: float = 0.0
@@ -44,11 +48,16 @@ class Mensagem:
 
     @property
     def nome_app(self) -> str:
-        return NOMES_APPS.get(self.app, self.app.capitalize() or "App")
+        return self.nome or NOMES_APPS.get(self.app, self.app.capitalize() or "App")
 
     @property
     def titulo(self) -> str:
         return self.conversa or self.projeto or "Sem nome"
+
+
+def _parecidas(a: str, b: str) -> bool:
+    """A mesma resposta pode vir com a formatação um pouco diferente em cada caminho."""
+    return a == b or SequenceMatcher(None, a, b, autojunk=False).ratio() > 0.8
 
 
 class Caixa:
@@ -59,6 +68,7 @@ class Caixa:
     def __init__(self, tocador, vigia, relogio=time.time) -> None:
         self.tocador, self.vigia, self.relogio = tocador, vigia, relogio
         self.msgs: list[Mensagem] = []
+        self._avisadas: list[tuple[float, Mensagem]] = []
         self.infos: list[Mensagem] = []       # avisos do próprio app: falam sempre e não entram na lista
         self.atual: Mensagem | None = None
         self.cfg = fala.config()
@@ -74,6 +84,7 @@ class Caixa:
         self._ditou_em = -1e9
         self._vistas: set[str] = set()
         self._recuperar()
+        self._programas_desligados()
 
     # ------------------------------------------------------------------ o que vale agora
     def _ver_motivo(self) -> str:
@@ -121,7 +132,9 @@ class Caixa:
         if not agora and self.relogio() - self._relida < 1.0:
             return
         self._relida = self.relogio()
-        self.cfg = fala.config()
+        antes, self.cfg = self.cfg.get("programas"), fala.config()
+        if self.cfg["programas"] != antes:
+            self._programas_desligados()
         novo = self.cfg["sinal"] if self.cfg["sinal"] in fala.SINAIS else "verde"
         if novo != self.sinal:
             antigo, self.sinal = self.sinal, novo
@@ -152,20 +165,59 @@ class Caixa:
             if novo and tipo == "cmd" and self.relogio() - d.get("criado", 0) < 20:
                 self.executar(d.get("cmd", ""), d.get("id"))
 
+    def _repetida(self, m: Mensagem) -> bool:
+        """O Codex e o Antigravity podem avisar direto E pela notificação do Windows: a resposta entra uma vez só."""
+        if m.app not in NOMES_APPS or m.tipo != "fim":
+            return False
+        agora = self.relogio()
+        self._avisadas = [a for a in self._avisadas if agora - a[0] < 120]
+        for a in self._avisadas:
+            quando, o = a
+            if o.app != m.app or o.origem == m.origem or (m.sessao and o.sessao and m.sessao != o.sessao):
+                continue
+            if m.marca and o.marca:
+                if not _parecidas(m.marca, o.marca):
+                    continue  # duas respostas de verdade: entram as duas
+            elif agora - quando >= 20 or (not (m.sessao and o.sessao) and m.conversa and o.conversa
+                                          and m.conversa != o.conversa):
+                continue
+            self._avisadas.remove(a)  # cada par só vale uma vez: a próxima resposta é outra
+            if not m.marca or o.marca:
+                return True
+            # a primeira só dizia "terminou" e esta traz a resposta: ela entra, e a primeira sai se ainda espera
+            if o in self.msgs and o is not self.atual and o.estado == NOVA:
+                self._tirar(o)
+            return False
+        self._avisadas.append((agora, m))
+        return False
+
+    def _programas_desligados(self) -> None:
+        """Desligou um programa: os avisos dele saem na hora; as respostas das IAs ficam, mas não falam sozinhas."""
+        for m in list(self.msgs):
+            if fala.programa_ligado(m.app):
+                continue
+            m.sozinha = False
+            if m.tipo == "notificacao":
+                self.dispensar(m.id)
+
     def chegou(self, m: Mensagem) -> None:
         if m.tipo == "info":
             self.infos.append(m)
             return
+        if m.tipo == "notificacao" and not fala.programa_ligado(m.app):
+            return  # foi desligado enquanto o aviso estava a caminho
         m.criado = m.criado or self.relogio()
         if m.turno and any(o.turno == m.turno and o.app == m.app and o.sessao == m.sessao and o.tipo == m.tipo
                            for o in self.msgs):
             return  # o mesmo aviso chegou duas vezes
+        if self._repetida(m):
+            return
         if m.tipo == "fim":
             # a conversa andou: o pedido de permissão dela já foi resolvido
             for velho in [o for o in self.msgs if o.tipo == "aviso" and o.sessao and o.sessao == m.sessao
                           and o is not self.atual]:
                 self._tirar(velho)
-            if self.cfg["conteudo"] == "curta" and m.projeto:
+            if self.cfg["conteudo"] == "curta" and (m.projeto or m.app != "claude"):
                 m.texto = frase_de_fim(m.app, m.projeto)
         m.total = m.total or self.tocador.estimar(m)
         # depois do nosso próprio ditado a fila anda sozinha; depois de uma chamada, só com o play
@@ -312,10 +364,11 @@ class Caixa:
                 self.mostrar = True
             m.ouvida_em = self.relogio()
             fala.guardar_conversa(asdict(m))
-            try:
-                fala.gravar_json(fala._arq("ultima.json"), asdict(m))
-            except OSError:
-                pass
+            if m.tipo != "notificacao":  # aviso de outro programa pode ser particular: não fica guardado depois de sair
+                try:
+                    fala.gravar_json(fala._arq("ultima.json"), asdict(m))
+                except OSError:
+                    pass
 
     def _largar(self, ouvida: bool, terminou: bool = False) -> None:
         m, self.atual = self.atual, None

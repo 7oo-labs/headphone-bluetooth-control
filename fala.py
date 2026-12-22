@@ -32,6 +32,7 @@ CONFIG_PADRAO = {
     "esperar_microfone": True,       # microfone em uso: mostra e espera o play
     "esperar_som": True,             # outro programa tocando som: idem
     "ler_sem_fone": True,
+    "programas": {},                 # quais programas entram na lista: {"codex": True, "Chrome|web.whatsapp.com": True}
     "limpar_ouvidas_min": 5,         # tira da lista depois de ouvida (0 = na hora, -1 = só quando a pessoa limpar)
     "balao_lugar": "direita-baixo",  # ou direita-cima, esquerda-baixo, esquerda-cima, livre (arrastado)
     "balao_xy": None,
@@ -114,6 +115,17 @@ def salvar_config(**mudancas) -> dict:
     c = {**config(), **mudancas}
     gravar_json(_arq("config.json"), c)
     return c
+
+
+def programa_ligado(chave: str) -> bool:
+    """As IAs já vêm ligadas; os outros programas só entram se a pessoa ligar."""
+    p = config()["programas"]
+    return bool(p.get(chave, chave in ("claude", "codex", "antigravity"))) if isinstance(p, dict) else False
+
+
+def ligar_programa(chave: str, ligado: bool) -> None:
+    p = config()["programas"]
+    salvar_config(programas={**(p if isinstance(p, dict) else {}), chave: bool(ligado)})
 
 
 def sinal() -> str:

@@ -59,6 +59,7 @@ python -m unittest discover -p "test_*.py"
 | `som_em_uso.py` | Percebe microfone em uso e outro programa tocando som. Não grava nada. |
 | `janela_sem_foco.py` | Janela por cima de tudo que não rouba o foco. |
 | `abrir_conversa.py` | O botão "Abrir": leva até a conversa no Claude, no Codex ou no Antigravity. |
+| `notificacoes.py` | Lê os avisos que os programas mandam ao Windows (Codex, Antigravity e os que você ligar). |
 | `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
 | `vozes.py` | As vozes (Windows e vozes naturais) e a velocidade. |
 | `iniciar_com_windows.py` | Liga/desliga a abertura automática do app ao entrar no Windows. |
@@ -166,9 +167,25 @@ Para ligar, acrescente em `%USERPROFILE%\.claude\settings.json` (troque os camin
 Use `command` + `args` (o programa é chamado direto). No app do Claude para Windows, a forma com uma linha só de
 comando exige o Git Bash e falha com "requires bash but Git Bash was not found".
 
-### Ligar no Codex e no Antigravity (em teste)
+### Escolher quais programas são lidos
 
-Os dois têm um gancho `Stop`. Crie o arquivo com o seu caminho (sem espaços):
+Em **Configurações → Programas**, ligue ou desligue cada um. Claude, Codex e Antigravity já vêm ligados. Os outros
+vêm desligados e aparecem na lista depois do primeiro aviso que mandarem ao Windows. No navegador, cada site tem a
+sua própria chave (ex.: ligar o WhatsApp sem ligar o resto).
+
+- Funciona com o app aberto (pode estar escondido perto do relógio).
+- Avisos de outros programas são lidos sempre pela voz do Windows: o texto não vai para a internet.
+- Se os avisos do programa ou do site estiverem desligados no Windows, não há o que ler.
+
+**Avançado:** o Windows guarda os avisos num banco SQLite do próprio usuário (`wpndatabase.db`). O app abre esse banco
+só para leitura, uma vez por segundo, sem instalar nada. O formato não é documentado e pode mudar numa atualização do
+Windows. O aviso do Codex traz a resposta; o do Antigravity só diz qual conversa terminou, e a resposta vem do arquivo
+da conversa.
+
+### Avisar direto do Codex e do Antigravity (opcional, em teste)
+
+Os dois também têm um gancho `Stop`, que avisa mesmo com o app fechado. Se o gancho e o aviso do Windows chegarem
+juntos, a resposta entra uma vez só. Crie o arquivo com o seu caminho (sem espaços):
 
 - Codex, em `%USERPROFILE%\.codex\hooks.json`; depois aprove o gancho em Settings > Hooks:
 

@@ -217,7 +217,12 @@ def _fim(app: str, projeto: str, conversa: str, sessao: str, turno: str, bruto: 
     resposta = limpar_para_fala(bruto)
     partes = [frase_de_fim(app, projeto), aviso_de_duracao(resposta, velocidade), resposta]
     return {"tipo": "fim", "app": app, "projeto": projeto, "conversa": conversa or "", "sessao": sessao,
-            "turno": turno, "texto": " ".join(p for p in partes if p)}
+            "turno": turno, "marca": marca_de(resposta), "texto": " ".join(p for p in partes if p)}
+
+
+def marca_de(resposta: str) -> str:
+    """Começo da resposta, só letras e números: reconhece a mesma resposta vinda por dois caminhos."""
+    return re.sub(r"[\W_]+", "", resposta.lower())[:60] or resposta.strip()[:60]  # só um emoji também é resposta
 
 
 def mensagem_do_codex(dados: dict, velocidade: float = 1.0) -> dict | None:
@@ -231,6 +236,36 @@ def mensagem_do_codex(dados: dict, velocidade: float = 1.0) -> dict | None:
     bruto = dados.get("last_assistant_message") or ""
     return _fim("codex", nome_do_projeto(dados.get("cwd")), t.get("name") or "", sessao,
                 dados.get("turn_id") or "", bruto, velocidade)
+
+
+def fim_do_codex_pelo_titulo(titulo: str, corpo: str, velocidade: float = 1.0) -> dict:
+    """A notificação do Codex traz o nome da conversa e a resposta; o número da conversa vem do banco dele."""
+    t = _consultar(os.path.join(PASTA_CODEX, "state_5.sqlite"),
+                   "select * from threads where ? <> '' and (name = ? or title = ?) and archived = 0 "
+                   "order by updated_at desc limit 1", titulo, titulo, titulo)
+    return _fim("codex", nome_do_projeto(t.get("cwd")), titulo, t.get("id") or "", "", corpo, velocidade)
+
+
+def fim_do_antigravity_pelo_titulo(titulo: str, velocidade: float = 1.0) -> dict | None:
+    """A notificação do Antigravity só traz o nome da conversa; a resposta está no arquivo da conversa."""
+    try:
+        con = sqlite3.connect(f"file:{os.path.join(PASTA_ANTIGRAVITY, 'conversation_summaries.db')}?mode=ro", uri=True, timeout=1)
+        try:
+            ids = [r[0] for r in con.execute("select conversation_id from conversation_summaries where title = ?", (titulo,))]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    achados = []
+    for id_ in ids:
+        if re.fullmatch(r"[0-9a-fA-F-]{8,64}", str(id_)):
+            arq = os.path.join(PASTA_ANTIGRAVITY, "brain", id_, ".system_generated", "logs", "transcript.jsonl")
+            if os.path.exists(arq):
+                achados.append((os.path.getmtime(arq), id_, arq))
+    if not achados:
+        return None
+    _, id_, arq = max(achados)  # nomes repetidos: a que acabou de mudar
+    return _fim("antigravity", "", titulo, id_, "", _resposta_do_antigravity(arq), velocidade)
 
 
 def _resposta_do_antigravity(caminho: str) -> str:

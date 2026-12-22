@@ -50,7 +50,9 @@ def main() -> int:
         msg = LEITORES[app](dados, velocidade=fala.config()["velocidade"])
         evento = dados.get("hook_event_name") or dados.get("hookEventName") or dados.get("type")
         info = f"{app} {evento} {dados.get('notification_type') or ''} campos={sorted(dados)}"
-        if msg is None:
+        if not fala.programa_ligado(app):
+            registrar(info + " -> desligado nas Configurações")
+        elif msg is None:
             registrar(info + " -> nada a falar")
         else:
             vai = fala.falar(msg)
