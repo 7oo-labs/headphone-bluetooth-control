@@ -1,9 +1,11 @@
-"""Gancho do Claude Code (eventos Stop e Notification) — e também do 'notify' do Codex.
+"""Gancho dos agentes: Claude Code (Stop e Notification), Codex e Antigravity (Stop).
 
-O Claude Code manda um JSON pela entrada padrão; o Codex manda o JSON como último argumento.
-O script só monta a frase, põe na fila do narrador (fala.py) e sai na hora: nunca atrasa o agente.
+  gancho_claude.py                      Claude Code
+  gancho_claude.py --app codex          Codex
+  gancho_claude.py --app antigravity    Antigravity
 
-Configuração em %USERPROFILE%\\.claude\\settings.json (veja o README).
+O agente manda um JSON pela entrada padrão. O script só monta a frase, põe na fila do balãozinho (fala.py)
+e sai na hora: nunca atrasa o agente. A configuração de cada um está no README.
 """
 from __future__ import annotations
 
@@ -16,7 +18,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fala  # noqa: E402
-from respostas import mensagem_do_gancho  # noqa: E402
+from respostas import mensagem_do_antigravity, mensagem_do_codex, mensagem_do_gancho  # noqa: E402
 
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "gancho.log")
 
@@ -33,23 +35,30 @@ def registrar(linha: str) -> None:
         pass
 
 
+LEITORES = {"claude": mensagem_do_gancho, "codex": mensagem_do_codex, "antigravity": mensagem_do_antigravity}
+RESPOSTAS = {"codex": "{}", "antigravity": '{"decision": "stop"}'}  # o que cada agente espera ler de volta
+
+
 def main() -> int:
+    app = sys.argv[sys.argv.index("--app") + 1] if "--app" in sys.argv[:-1] else "claude"
     try:
         if len(sys.argv) > 1 and sys.argv[-1].lstrip().startswith("{"):
             bruto = sys.argv[-1]
         else:
             bruto = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
         dados = json.loads(bruto or "{}")
-        msg = mensagem_do_gancho(dados, velocidade=fala.config()["velocidade"])
-        evento = dados.get("hook_event_name") or dados.get("type")
-        info = f"{evento} {dados.get('notification_type') or ''} campos={sorted(dados)}"
+        msg = LEITORES[app](dados, velocidade=fala.config()["velocidade"])
+        evento = dados.get("hook_event_name") or dados.get("hookEventName") or dados.get("type")
+        info = f"{app} {evento} {dados.get('notification_type') or ''} campos={sorted(dados)}"
         if msg is None:
             registrar(info + " -> nada a falar")
         else:
             vai = fala.falar(msg)
-            registrar(info + f" -> {len(msg['texto'])} letras, modo={fala.modo()}, {'na fila' if vai else 'silêncio'}")
+            registrar(info + f" -> {len(msg['texto'])} letras, sinal={fala.sinal()}, {'fala ao chegar' if vai else 'espera na lista'}")
     except Exception:  # noqa: BLE001 — um gancho nunca pode atrapalhar o agente
         registrar("ERRO " + traceback.format_exc().replace("\n", " | "))
+    if app in RESPOSTAS:
+        print(RESPOSTAS[app])
     return 0
 
 

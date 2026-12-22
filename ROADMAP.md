@@ -60,8 +60,14 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 - [~] **5. Ouvir a resposta sem olhar a tela**:
   - [x] Claude Code: ganchos `Stop` / `Notification` → `gancho_claude.py` → narrador (`fala.py`) fala no fone,
     com o nome do projeto, sinal sonoro suave, fila, "parar" (toque no play) e "repetir". *Confirmado no fone.*
-  - [ ] Codex: o `notify` já é usado pelo próprio app do Codex (só aceita um programa). O script já entende o
-    formato do Codex; falta um "repassador" que chame os dois;
+  - [x] **balãozinho de respostas** (`balao.py`): uma linha por mensagem, com play/pausa, linha do tempo, "Abrir"
+    (vai até a conversa) e limpar; semáforo verde/amarelo/vermelho; espera sozinho com o microfone em uso ou
+    outro som tocando; lugar e tempo de guardar configuráveis;
+  - [~] Codex e Antigravity: o gancho `Stop` já é entendido (`gancho_claude.py --app ...`), sem mexer no `notify`
+    do Codex. Falta confirmar que os dois programas chamam o gancho de verdade;
+  - [ ] balãozinho em outro formato: um botão flutuante pequeno, com poucos comandos (como o Wispr Flow);
+  - [ ] **leitor geral de notificações**: receber as notificações do Windows de outros programas e ler do mesmo jeito,
+    com escolha de quais programas entram;
   - outros apps: ler o texto pela API de acessibilidade;
   - [x] escolha de voz: Windows (offline) ou 5 vozes naturais (online), velocidade ajustável, troca pelo fone;
   - [x] lê a resposta inteira; respostas longas começam com "Resposta longa, cerca de N minutos";
@@ -72,15 +78,22 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
 - [~] **6. Em segundo plano**: [x] iniciar com o Windows, minimizado (`iniciar_com_windows.py`);
       [x] uma cópia só (abrir de novo traz a janela); [x] ícone perto do relógio, com menu (pausar, leitura,
-      calar, configurações, encerrar); [x] fechar no X pergunta: esconder ou encerrar (encerrar para tudo);
+      calar, configurações, encerrar); [x] fechar no X pergunta: esconder ou encerrar (as respostas ainda chegam);
       [x] atalhos de teclado globais (Ctrl+Alt+F/S/L/R/A).
-  - [ ] perceber sozinho o modo de voz ao vivo do Claude e não ler as respostas enquanto ele estiver ativo
-        (por enquanto: Ctrl+Alt+L ou o ícone desligam a leitura);
-  - [ ] empacotar como programa instalável (depois da semana de testes).
+  - [x] perceber o microfone em uso (chamada, modo de voz ao vivo) e esperar o play. *Falta confirmar no modo ao vivo;*
+  - [~] **semana de teste da versão com o balãozinho**: 22 a 29/12/2026. Anotar o que falhar e conferir o que falta
+        provar no [PLANO-TELINHA.md](PLANO-TELINHA.md);
+  - [ ] **lançar o instalador**, se a semana de teste der certo:
+    - instalar sem precisar ter o Python nem abrir janela de comandos, com atalho e opção de abrir com o Windows;
+    - funcionar com o Smart App Control ligado, sem pedir para desligar: um programa sem assinatura digital pode ser
+      barrado, então comparar assinatura digital, Microsoft Store e um pacote com o Python oficial já assinado;
+    - ligar o Claude, o Codex e o Antigravity por um botão, mostrando o que muda e pedindo confirmação;
+    - escolher o nome definitivo antes de lançar; desinstalar sem deixar sobras; número de versão e lista de novidades.
 - [ ] **6b. Outros controles, com ou sem fone**:
   - [x] ler as respostas "sempre" ou "só com fone conectado" (configurações);
   - [~] modo "sem fone": já há atalhos de teclado; falta escolher as teclas na tela;
-  - [ ] escolher as teclas de atalho na tela, com um campo que "grava" a combinação apertada;
+  - [ ] escolher as teclas de atalho na tela, com um campo que "grava" a combinação apertada (Ctrl+Alt+L também é
+    usado pelo Codex para copiar o link da conversa);
   - controles de jogo (Xbox e similares, via XInput) e joysticks genéricos (via Raw Input/HID), com os mesmos
     gestos (1x, 2x, segurar) e as mesmas ações, escolhidas na tela (ex.: botão A = falar, B = calar).
 - [ ] **7. IA local olhando a tela**: só para telas imprevistas (OCR + modelo de visão leve, ex. via Ollama).

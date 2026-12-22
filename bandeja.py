@@ -58,9 +58,13 @@ k32.GetModuleHandleW.restype = wt.HMODULE
 
 
 # --------------------------------------------------------------------------- desenho do ícone
-def _desenhar(ativo: bool, tam: int = 32) -> bytes:
-    """Fone de ouvido preto sobre um círculo amarelo (cinza quando pausado). Devolve um arquivo .ico."""
-    fundo = (0x40, 0xC9, 0xFF) if ativo else (0x9A, 0x9A, 0x9A)  # BGR
+CORES = {"verde": (0x7F, 0xD3, 0x5B), "amarelo": (0x40, 0xC9, 0xFF), "vermelho": (0x70, 0x7A, 0xFF),
+         "pausado": (0x9A, 0x9A, 0x9A)}  # azul, verde, vermelho
+
+
+def _desenhar(cor_de: str, tam: int = 32) -> bytes:
+    """Fone de ouvido preto sobre um círculo com a cor do semáforo (cinza: pausado). Devolve um arquivo .ico."""
+    fundo = CORES[cor_de]
     px = []
     c = (tam - 1) / 2
     for y in range(tam - 1, -1, -1):          # .ico guarda de baixo para cima
@@ -82,10 +86,10 @@ def _desenhar(ativo: bool, tam: int = 32) -> bytes:
     return struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", tam, tam, 0, 0, 1, 32, len(img), 22) + img
 
 
-def arquivo_do_icone(ativo: bool = True) -> str:
+def arquivo_do_icone(cor: str = "amarelo") -> str:
     os.makedirs(os.path.join(PASTA, ".fala"), exist_ok=True)
-    caminho = os.path.join(PASTA, ".fala", f"icone-{'ativo' if ativo else 'pausado'}.ico")
-    dados = _desenhar(ativo)
+    caminho = os.path.join(PASTA, ".fala", f"icone-{cor}.ico")
+    dados = _desenhar(cor)
     try:
         with open(caminho, "rb") as f:
             if f.read() == dados:
@@ -102,13 +106,13 @@ class Bandeja:
     """menu: lista de (texto, chamada, marcado: Callable[[], bool] | None); None = separador.
     atalhos: lista de (modificadores, tecla virtual, chamada)."""
 
-    def __init__(self, dica: Callable[[], str], ativo: Callable[[], bool], ao_clicar: Callable[[], None],
+    def __init__(self, dica: Callable[[], str], cor: Callable[[], str], ao_clicar: Callable[[], None],
                  menu: list, atalhos: list, executar: Callable[[Callable[[], None]], None]) -> None:
-        self.dica, self.ativo, self.ao_clicar = dica, ativo, ao_clicar
+        self.dica, self.cor, self.ao_clicar = dica, cor, ao_clicar
         self.menu, self.atalhos, self.executar = menu, atalhos, executar
         self.hwnd = None
         self.atalhos_falharam: list[str] = []
-        self._icones: dict[bool, int] = {}
+        self._icones: dict[str, int] = {}
         self._pronto = threading.Event()
         threading.Thread(target=self._rodar, daemon=True, name="bandeja").start()
         self._pronto.wait(3)
@@ -129,10 +133,10 @@ class Bandeja:
         n.hWnd, n.uID = self.hwnd, 1
         n.uFlags = 0x1 | 0x2 | 0x4  # mensagem, ícone, dica
         n.uCallbackMessage = WM_APP_ICONE
-        ativo = bool(self.ativo())
-        if ativo not in self._icones:
-            self._icones[ativo] = u32.LoadImageW(None, arquivo_do_icone(ativo), 1, 0, 0, 0x10 | 0x40)
-        n.hIcon = self._icones[ativo]
+        cor = self.cor()
+        if cor not in self._icones:
+            self._icones[cor] = u32.LoadImageW(None, arquivo_do_icone(cor), 1, 0, 0, 0x10 | 0x40)
+        n.hIcon = self._icones[cor]
         n.szTip = self.dica()[:127]
         return n
 

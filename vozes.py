@@ -231,6 +231,44 @@ class VozEdge:
                 self._fechar(aliases[i], arqs[i])
 
 
+VOZ_RESERVA = "windows:Maria"
+_por_thread = threading.local()  # cada thread precisa da sua própria voz do Windows
+
+
+def gerar_arquivo(voz_id: str, velocidade: float, texto: str, arquivo: str) -> None:
+    """Transforma o texto num arquivo de áudio (.mp3 na voz online, .wav nas do Windows), sem tocar nada."""
+    tipo, _, nome = voz_id.partition(":")
+    velocidade = max(VELOCIDADE_MIN, min(VELOCIDADE_MAX, velocidade))
+    if tipo == "edge":
+        import edge_tts
+        fala = edge_tts.Communicate(texto, nome, rate=f"{round((velocidade - 1) * 100):+d}%")
+
+        async def salvar() -> None:
+            await asyncio.wait_for(fala.save(arquivo), timeout=25)
+        asyncio.run(salvar())
+        if os.path.getsize(arquivo) < 200:
+            raise OSError("a voz online não devolveu áudio")
+        return
+    import comtypes
+    import comtypes.client
+    if not getattr(_por_thread, "com", False):
+        comtypes.CoInitialize()
+        _por_thread.com = True
+    chave = (voz_id, velocidade)
+    if getattr(_por_thread, "chave", None) != chave:
+        _por_thread.voz = VozWindows(nome or "Maria", velocidade, onecore=(tipo == "onecore"))
+        _por_thread.chave = chave
+    sp = _por_thread.voz.sp
+    destino = comtypes.client.CreateObject("SAPI.SpFileStream")
+    destino.Format.Type = 22  # 22 kHz, 16 bits, mono
+    destino.Open(arquivo, 3, False)  # 3 = criar para gravar
+    try:
+        sp.AudioOutputStream = destino
+        sp.Speak(texto, 16)  # 16 = é texto puro, não comandos
+    finally:
+        destino.Close()
+
+
 def criar(voz_id: str, velocidade: float = 1.0, pasta: str = "."):
     tipo, _, nome = voz_id.partition(":")
     velocidade = max(VELOCIDADE_MIN, min(VELOCIDADE_MAX, velocidade))

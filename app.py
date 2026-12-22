@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import urllib.request
 import winsound
@@ -67,7 +68,9 @@ class App(tk.Tk):
         self.ditado = Ditado(lambda s: self.events.put(InputEvent("status", key="ditado", detail=s)),
                              ler=lambda t: fala.anunciar("Para conferir: " + t),
                              destino=fala.ultima_conversa, destino_usado=fala.esquecer_conversa,
-                             dizer=fala.anunciar)
+                             dizer=fala.anunciar, marcar=fala.marcar_ditado)
+        self.ditado.lendo_aviso = fala.lendo_aviso
+        fala.marcar_ditado(False)
 
         LOG_DIR.mkdir(exist_ok=True)
         self.log_path = LOG_DIR / f"eventos_{datetime.now():%Y%m%d_%H%M%S}.csv"
@@ -91,6 +94,7 @@ class App(tk.Tk):
 
         self.load_mapping(first=True)
         self._iniciar_bandeja()
+        fala.abrir_balao()  # deixa o balãozinho pronto, escondido
         self.atualizar_painel()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(15, self.pump)
@@ -186,6 +190,11 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ painel simples
     FUNDO, CARTAO, TEXTO, DICA, DESTAQUE, BOTAO2 = "#15161A", "#202229", "#F2F2F2", "#B9BDC7", "#FFC940", "#2A2D36"
 
+    FRASES_SINAL = {"verde": "Falar: leio cada resposta assim que ela chega",
+                    "amarelo": "Esperar: mostro a resposta e espero o seu play",
+                    "vermelho": "Calado: só guardo as respostas"}
+    CORES_SINAL = {"verde": "#8FE3A8", "amarelo": "#FFC940", "vermelho": "#FFB4A8"}
+
     def _build_painel(self) -> None:
         F, C = self.FUNDO, self.CARTAO
         self.configure(bg=F)
@@ -205,13 +214,14 @@ class App(tk.Tk):
         linha.pack(fill="x")
         self.bt_pausa = self._botao(linha, "", self.alternar_pausa, principal=True)
         self.bt_pausa.pack(side="left")
-        self.bt_leitura = self._botao(linha, "", self.alternar_leitura_app)
+        self.bt_leitura = self._botao(linha, "Trocar o sinal", self.trocar_sinal)
         self.bt_leitura.pack(side="left", padx=(10, 0))
+        self._botao(linha, "Ver respostas", fala.mostrar_balao).pack(side="left", padx=(10, 0))
         self._botao(linha, "Configurações", self.abrir_configuracoes).pack(side="left", padx=(10, 0))
-        self._botao(linha, "Esconder perto do relógio", self.esconder).pack(side="left", padx=(10, 0))
+        self._botao(linha, "Esconder", self.esconder).pack(side="left", padx=(10, 0))
 
         tk.Label(p, text="Atalhos de teclado:  Ctrl+Alt+F falar ou enviar  ·  Ctrl+Alt+S calar a leitura  ·  "
-                         "Ctrl+Alt+L ligar/desligar a leitura  ·  Ctrl+Alt+R repetir  ·  Ctrl+Alt+A ativar ou pausar o app",
+                         "Ctrl+Alt+L trocar o sinal  ·  Ctrl+Alt+R repetir  ·  Ctrl+Alt+A ativar ou pausar o app",
                  font=("Segoe UI", 12), fg=self.DICA, bg=F, anchor="w", justify="left", wraplength=900
                  ).pack(fill="x", pady=(14, 0))
         rod = tk.Frame(p, bg=F)
@@ -251,9 +261,8 @@ class App(tk.Tk):
         else:
             self.lbl_estado.config(text="●  Ativo: o fone controla o Claude", fg="#8FE3A8")
             self.bt_pausa.config(text="⏸  Pausar tudo")
-        ligada = fala.leitura_ligada()
-        self.lbl_leitura.config(text="Leitura das respostas em voz alta: " + ("ligada" if ligada else "desligada"))
-        self.bt_leitura.config(text="Desligar a leitura" if ligada else "Ligar a leitura")
+        s = fala.sinal()
+        self.lbl_leitura.config(text="●  " + self.FRASES_SINAL[s], fg=self.CORES_SINAL[s])
         nome = self.volume.device_name if self.volume else "?"
         fone = self.volume is not None and self.volume.is_headphone
         self.lbl_saida.config(text=f"Som saindo em: {nome}" + ("  (fone)" if fone else "  (não é fone)"))
@@ -264,8 +273,11 @@ class App(tk.Tk):
 
     def dica_bandeja(self) -> str:
         estado = "pausado" if self.pausado else "ativo"
-        leitura = "leitura ligada" if fala.leitura_ligada() else "leitura desligada"
-        return f"Botões do fone: {estado}, {leitura}"
+        n = fala.esperando()
+        return f"Botões do fone: {estado}. Sinal: {fala.NOMES_SINAIS[fala.sinal_agora()]}" + (f". {n} esperando" if n else "")
+
+    def cor_bandeja(self) -> str:
+        return "pausado" if self.pausado else fala.sinal_agora()
 
     def alternar_pausa(self) -> None:
         self.pausado = not self.pausado
@@ -281,18 +293,27 @@ class App(tk.Tk):
         self.add_raw("SISTEMA", "pausa", "", "", "app pausado" if self.pausado else "app retomado")
         self.atualizar_painel()
 
-    def alternar_leitura_app(self) -> None:
-        ligada = fala.alternar_leitura()
-        self.add_raw("SISTEMA", "leitura", "", "", "leitura ligada" if ligada else "leitura desligada")
+    def definir_sinal(self, novo: str) -> None:
+        fala.definir_sinal(novo)
+        self.add_raw("SISTEMA", "sinal", "", "", novo)
         self.atualizar_painel()
-        if ligada:
-            fala.anunciar("Leitura ligada.")
+        fala.mostrar_balao()
+
+    def trocar_sinal(self) -> None:
+        self.definir_sinal(fala.SINAIS[(fala.SINAIS.index(fala.sinal()) + 1) % len(fala.SINAIS)])
+
+    def _play_dita(self, device: str, programa: str) -> bool:
+        r = self.rules.find("PLAY_PAUSE.x1", device, programa)
+        acoes = parse_actions(r.action) if r else []
+        return bool(acoes) and acoes[0][0] == "ditado"
 
     def atalho_falar(self) -> None:
         if self.pausado:
             return
-        if self.ditado.conferindo or self.ditado.gravando:
-            fala.parar()
+        if self.ditado.gravando:
+            self.ditado.alternar()
+        elif self.ditado.conferindo and not fala.lendo_resposta():
+            fala.calar_aviso()
             self.ditado.alternar()
         elif fala.esta_falando():
             fala.parar()
@@ -315,7 +336,12 @@ class App(tk.Tk):
             ("Abrir a janela", self.mostrar, None),
             None,
             ("Botões do fone ativos", self.alternar_pausa, lambda: not self.pausado),
-            ("Ler as respostas em voz alta", self.alternar_leitura_app, fala.leitura_ligada),
+            None,
+            ("Verde: falar assim que chega", lambda: self.definir_sinal("verde"), lambda: fala.sinal() == "verde"),
+            ("Amarelo: esperar o meu play", lambda: self.definir_sinal("amarelo"), lambda: fala.sinal() == "amarelo"),
+            ("Vermelho: não falar", lambda: self.definir_sinal("vermelho"), lambda: fala.sinal() == "vermelho"),
+            None,
+            ("Ver as respostas", fala.mostrar_balao, None),
             ("Calar a leitura agora", fala.parar, None),
             ("Configurações", self.abrir_configuracoes, None),
             None,
@@ -324,15 +350,15 @@ class App(tk.Tk):
         atalhos = [
             (MOD_CONTROL | MOD_ALT, ord("F"), self.atalho_falar),        # Ctrl+Alt+F: falar ou enviar
             (MOD_CONTROL | MOD_ALT, ord("S"), fala.parar),
-            (MOD_CONTROL | MOD_ALT, ord("L"), self.alternar_leitura_app),
+            (MOD_CONTROL | MOD_ALT, ord("L"), self.trocar_sinal),
             (MOD_CONTROL | MOD_ALT, ord("R"), fala.repetir),
             (MOD_CONTROL | MOD_ALT, ord("A"), self.alternar_pausa),       # Ctrl+Alt+A: ativar ou pausar
         ]
-        self.bandeja = Bandeja(self.dica_bandeja, lambda: not self.pausado, self.mostrar, menu, atalhos, no_app)
+        self.bandeja = Bandeja(self.dica_bandeja, self.cor_bandeja, self.mostrar, menu, atalhos, no_app)
         if self.bandeja.atalhos_falharam:
             self.add_raw("AVISO", "atalhos", "", "", f"atalhos já usados por outro programa: {self.bandeja.atalhos_falharam}")
         try:
-            self.iconbitmap(arquivo_do_icone(True))
+            self.iconbitmap(arquivo_do_icone())
         except Exception:  # noqa: BLE001
             pass
 
@@ -344,7 +370,8 @@ class App(tk.Tk):
         d.resizable(False, False)
         tk.Label(d, text="O que você quer fazer?", font=("Segoe UI", 16, "bold"), fg=self.TEXTO, bg=F).pack(anchor="w")
         tk.Label(d, text="Escondido, o app continua funcionando e fica num ícone perto do relógio.\n"
-                         "Encerrado, ele para de ouvir os botões e de ler as respostas.",
+                         "Encerrado, ele para de ouvir os botões do fone e o teclado. As respostas ainda chegam\n"
+                         "no balãozinho; para não ouvir nada, deixe o sinal no vermelho.",
                  font=("Segoe UI", 12), fg=self.DICA, bg=F, justify="left").pack(anchor="w", pady=(6, 12))
         lembrar = tk.BooleanVar(value=False)
         tk.Checkbutton(d, text="  Lembrar a minha escolha", variable=lembrar, font=("Segoe UI", 12), fg=self.TEXTO,
@@ -624,17 +651,27 @@ class App(tk.Tk):
             # Qualquer outro botão durante o ditado: para, não envia e lê o texto para conferir.
             self.ditado.parar_para_conferir()
             rule, done, pass_through = None, "ditado parado para conferir (não enviou)", False
-        elif self.ditado.conferindo and eh_ditado:
-            fala.parar()  # se estiver lendo o texto para conferir, cala e envia
+        elif self.ditado.conferindo and not self.ditado.gravando and eh_ditado and not fala.lendo_resposta():
+            fala.calar_aviso()  # se estiver lendo o texto para conferir, cala e envia
             done, pass_through = self.run_actions(rule, g, device)
-        elif g.name == "PLAY_PAUSE.x1" and fala.esta_falando():
+        elif g.name == "PLAY_PAUSE.x1" and fala.esta_falando() and not (self.ditado.gravando and eh_ditado):
             # Enquanto o app lê: play pausa; play de novo continua de onde parou.
             pausou = fala.pausar_ou_continuar()
             rule, done, pass_through = None, "pausou a leitura" if pausou else "continuou a leitura", False
+        elif (g.name in ("NEXT.x1", "PREV.x1") and self.ditado.parou_sozinho and not fala.esta_falando()
+              and self._play_dita(device, programa)):
+            # O Claude parou de ouvir sozinho e o texto ficou lá: lê para conferir (o play envia).
+            self.ditado.parar_para_conferir()
+            rule, done, pass_through = None, "lendo o texto para conferir (não enviou)", False
         elif g.name in ("NEXT.x1", "PREV.x1") and fala.esta_falando():
             # Próxima ou anterior encerram a leitura (aí o play já pode começar um comando novo).
             fala.parar()
             rule, done, pass_through = None, "encerrou a leitura da resposta", False
+        elif (g.name == "PLAY_PAUSE.x1" and not self.ditado.gravando and fala.play_e_para_ouvir()
+              and (eh_ditado or not fala.outro_som_tocando()) and fala.ouvir_proxima()):
+            # Sinal amarelo com algo esperando: o play lê a próxima (para ditar, Ctrl+Alt+F).
+            # Se há música ou vídeo em outro programa, o play continua sendo do player.
+            rule, done, pass_through = None, "leu a resposta que esperava", False
         else:
             done, pass_through = self.run_actions(rule, g, device)
         captured = self.is_captured(g.key)
@@ -700,7 +737,7 @@ class App(tk.Tk):
         return ", ".join(done), pass_through
 
     def comando_fala(self, arg: str) -> str:
-        """Ações 'fala: parar | repetir | ligar | curta | desligar | mais rápido | mais devagar | trocar voz'."""
+        """Ações 'fala: parar | repetir | ouvir | ligar | curta | esperar | desligar | mais rápido | mais devagar | trocar voz'."""
         if arg == "parar":
             fala.parar()
             return "parou a leitura"
@@ -717,13 +754,16 @@ class App(tk.Tk):
             fala.parar()
             fala.anunciar(f"Agora quem fala é {vozes.nome_da_voz(nova)}.")
             return f"voz: {nova}"
-        modos = {"ligar": "completa", "completa": "completa", "curta": "curta", "desligar": "desligada"}
-        if arg in modos:
-            fala.definir_modo(modos[arg])
-            avisos = {"completa": "Leitura das respostas ligada.", "curta": "Vou só avisar quando terminar.",
-                      "desligada": "Leitura das respostas desligada."}
-            self.voice.say(avisos[modos[arg]])
-            return f"leitura: {modos[arg]}"
+        if arg == "ouvir":
+            return "leu a próxima" if fala.ouvir_proxima() else "nada esperando"
+        sinais = {"ligar": "verde", "completa": "verde", "curta": "verde", "esperar": "amarelo", "desligar": "vermelho"}
+        if arg in sinais:
+            if arg in ("completa", "curta"):
+                fala.salvar_config(conteudo=arg)
+            self.definir_sinal(sinais[arg])
+            self.voice.say({"verde": "Vou só avisar quando terminar." if fala.config()["conteudo"] == "curta" else "Leitura das respostas ligada.",
+                            "amarelo": "Vou esperar o seu play.", "vermelho": "Leitura das respostas desligada."}[sinais[arg]])
+            return f"sinal: {sinais[arg]}"
         return f"fala: opção desconhecida '{arg}'"
 
     def replay(self, g: Gesture) -> None:
@@ -828,10 +868,14 @@ class App(tk.Tk):
             self._perguntar_ao_fechar()
 
     def encerrar(self) -> None:
-        """Para tudo: escuta dos botões, leitura em voz alta, ditado e o ícone."""
+        """Para a escuta dos botões, o ditado, a leitura em curso e o ícone. O balãozinho segue recebendo respostas."""
         try:
+            self.withdraw()
             if self.ditado.gravando:
                 self.ditado.cancelar()
+                fim = time.monotonic() + 2.0  # sem esperar, o microfone do Claude ficaria ligado
+                while self.ditado.gravando and time.monotonic() < fim:
+                    time.sleep(0.05)
             fala.parar()
         except Exception:  # noqa: BLE001
             pass

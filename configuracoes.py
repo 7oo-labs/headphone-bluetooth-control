@@ -1,7 +1,7 @@
 """Tela de configurações: visual limpo, alto contraste, letras de 12pt para cima e linguagem simples.
 
 Abre pelo botão "Configurações" do app, ou sozinha: pythonw configuracoes.py
-Cada mudança vale na hora (o narrador relê as configurações a cada mensagem).
+Cada mudança vale na hora (o balãozinho relê as configurações a cada segundo).
 """
 from __future__ import annotations
 
@@ -29,97 +29,184 @@ SELECIONADO = "#2F5DA8"  # opção escolhida (texto branco por cima, contraste >
 PASSAR = "#2A2D36"       # opção sob o mouse
 DESTAQUE = "#FFC940"     # botões principais (texto preto por cima)
 
-MODOS = [("completa", "Ler a resposta inteira"),
-         ("curta", "Só avisar que terminou"),
-         ("desligada", "Não ler nada")]
+TITULO = "Configurações dos botões do fone"
+SINAIS = [("verde", "●  Verde: falar assim que a resposta chega"),
+          ("amarelo", "●  Amarelo: mostrar e esperar o meu play"),
+          ("vermelho", "●  Vermelho: não falar, só guardar")]
+CORES_SINAL = {"verde": "#A5EDBA", "amarelo": "#FFD873", "vermelho": "#FFC2B8"}
+LUGARES = [("direita-baixo", "Embaixo, à direita (perto do relógio)"), ("direita-cima", "Em cima, à direita"),
+           ("esquerda-baixo", "Embaixo, à esquerda"), ("esquerda-cima", "Em cima, à esquerda"),
+           ("livre", "Onde eu arrastar com o mouse")]
+TEMPOS = [(0, "Na hora"), (5, "Depois de 5 minutos"), (30, "Depois de 30 minutos"), (-1, "Só quando eu limpar")]
 
 
 class Configuracoes(tk.Toplevel):
     def __init__(self, master: tk.Misc) -> None:
         super().__init__(master)
-        self.title("Configurações")
+        self.title(TITULO)
         self.configure(bg=FUNDO)
         self.resizable(False, False)
-        c = fala.config()
+        self.c = fala.config()
 
-        # --- Cabeçalho
         topo = tk.Frame(self, bg=FUNDO)
-        topo.pack(fill="x", padx=28, pady=(22, 6))
+        topo.pack(fill="x", padx=28, pady=(20, 4))
         tk.Label(topo, text="Configurações", font=F_CABECALHO, fg=TEXTO, bg=FUNDO).pack(anchor="w")
         tk.Label(topo, text="Tudo o que você muda aqui vale na hora.", font=F_SUB, fg=DICA, bg=FUNDO).pack(anchor="w")
 
+        faixa = tk.Frame(self, bg=FUNDO)
+        faixa.pack(fill="x", padx=28, pady=(8, 0))
         corpo = tk.Frame(self, bg=FUNDO)
-        corpo.pack(fill="both", padx=20, pady=(6, 0))
-        esq, dir_ = tk.Frame(corpo, bg=FUNDO), tk.Frame(corpo, bg=FUNDO)
-        esq.grid(row=0, column=0, sticky="n", padx=8)
-        dir_.grid(row=0, column=1, sticky="n", padx=8)
-        ter = tk.Frame(corpo, bg=FUNDO)
-        ter.grid(row=0, column=2, sticky="n", padx=8)
+        corpo.pack(fill="both", expand=True, padx=20, pady=(6, 0))
+        corpo.grid_columnconfigure(0, weight=1)
+        self.var_aba = tk.IntVar(value=0)
+        self._abas: list[tk.Frame] = []
+        for i, (nome, montar) in enumerate((("Respostas", self._aba_respostas), ("Balãozinho", self._aba_balao),
+                                            ("Voz", self._aba_voz), ("Fone e conversa", self._aba_fone))):
+            tk.Radiobutton(faixa, text=nome, variable=self.var_aba, value=i, indicatoron=False, font=F_TITULO,
+                           command=self._mostrar_aba, fg=TEXTO, bg=CARTAO, selectcolor=SELECIONADO,
+                           activebackground=PASSAR, activeforeground=TEXTO, relief="flat", offrelief="flat", bd=0,
+                           padx=18, pady=8, highlightthickness=2, highlightbackground=FUNDO,
+                           highlightcolor=DESTAQUE, cursor="hand2").pack(side="left", padx=(0, 6))
+            aba = tk.Frame(corpo, bg=FUNDO)
+            aba.grid(row=0, column=0, sticky="nsew")   # todas no mesmo lugar: a janela não muda de tamanho
+            montar(*self._colunas(aba))
+            self._abas.append(aba)
+        self._mostrar_aba()
 
-        # --- Voz
-        bloco = self._cartao(esq, "Voz que lê as respostas")
-        self.var_voz = tk.StringVar(value=c["voz"])
-        for vid, nome, desc in vozes.catalogo():
-            self._opcao(bloco, self.var_voz, vid, f"{nome}  ·  {desc}", self._mudou_voz)
-        self._dica(bloco, "As vozes naturais precisam de internet: o texto da resposta vai para a Microsoft "
-                          "virar fala. A voz Maria funciona sem internet.")
-
-        # --- Velocidade
-        bloco = self._cartao(esq, "Velocidade da fala")
-        linha = tk.Frame(bloco, bg=CARTAO)
-        linha.pack(fill="x", pady=(2, 0))
-        self.var_vel = tk.DoubleVar(value=c["velocidade"])
-        self._botao(linha, "−  Mais devagar", lambda: self._passo(-0.1), secundario=True).pack(side="left")
-        self.lbl_vel = tk.Label(linha, fg=TEXTO, bg=CARTAO, width=6, font=F_NUMERO)
-        self.lbl_vel.pack(side="left", padx=10)
-        self._botao(linha, "+  Mais rápido", lambda: self._passo(+0.1), secundario=True).pack(side="left")
-        self._botao(linha, "▶  Ouvir exemplo", self._exemplo).pack(side="right")
-        self._mostrar_vel()
-
-        # --- Modo de leitura
-        bloco = self._cartao(dir_, "Quando o Claude termina")
-        self.var_modo = tk.StringVar(value=fala.modo())
-        for valor, texto in MODOS:
-            self._opcao(bloco, self.var_modo, valor, texto, lambda: fala.definir_modo(self.var_modo.get()))
-
-        # --- Conversa
-        bloco = self._cartao(dir_, "Responder à conversa que avisou")
-        self._dica(bloco, "Se você tocar o play logo depois de um aviso, o app abre a conversa que avisou. "
-                          "Depois do prazo, a resposta vai para a conversa aberta.", topo=False)
-        self.var_prazo = tk.IntVar(value=int(c.get("prazo_conversa", 5)))
-        for m in (0, 2, 5, 10):
-            self._opcao(bloco, self.var_prazo, m, "Nunca trocar de conversa" if m == 0 else f"Até {m} minutos depois",
-                        lambda: fala.salvar_config(prazo_conversa=self.var_prazo.get()))
-
-        # --- Com ou sem fone
-        bloco = self._cartao(ter, "Ler as respostas")
-        self.var_sem_fone = tk.BooleanVar(value=bool(c.get("ler_sem_fone", True)))
-        self._opcao(bloco, self.var_sem_fone, True, "Sempre (fone ou caixa de som)",
-                    lambda: fala.salvar_config(ler_sem_fone=True))
-        self._opcao(bloco, self.var_sem_fone, False, "Só quando um fone estiver conectado",
-                    lambda: fala.salvar_config(ler_sem_fone=False))
-
-        # --- Ao fechar
-        bloco = self._cartao(ter, "Ao fechar a janela no X")
-        self.var_fechar = tk.StringVar(value=c.get("ao_fechar", "perguntar"))
-        for valor, texto in (("perguntar", "Perguntar o que fazer"), ("bandeja", "Esconder perto do relógio"),
-                             ("encerrar", "Encerrar o app")):
-            self._opcao(bloco, self.var_fechar, valor, texto, lambda: fala.salvar_config(ao_fechar=self.var_fechar.get()))
-
-        # --- Iniciar com o Windows
-        bloco = self._cartao(ter, "Ao ligar o computador")
-        self.var_inicio = tk.BooleanVar(value=os.path.exists(iniciar_com_windows.ATALHO))
-        tk.Checkbutton(bloco, text="  Abrir este app sozinho, minimizado", variable=self.var_inicio,
-                       command=self._mudou_inicio, anchor="w", font=F_TEXTO, fg=TEXTO, bg=CARTAO,
-                       selectcolor=SELECIONADO, activebackground=PASSAR, activeforeground=TEXTO,
-                       highlightthickness=0, bd=0, padx=6, pady=6, cursor="hand2").pack(fill="x")
-
-        # --- Rodapé
         rodape = tk.Frame(self, bg=FUNDO)
         rodape.pack(fill="x", padx=28, pady=(10, 20))
         tk.Label(rodape, text="Esc fecha esta janela", font=F_DICA, fg=DICA, bg=FUNDO).pack(side="left")
         self._botao(rodape, "Fechar", self.destroy).pack(side="right")
         self.bind("<Escape>", lambda e: self.destroy())
+        self._acompanhar()
+
+    @staticmethod
+    def _colunas(aba: tk.Frame) -> tuple[tk.Frame, tk.Frame]:
+        cols = []
+        for i in range(2):
+            f = tk.Frame(aba, bg=FUNDO)
+            f.grid(row=0, column=i, sticky="new", padx=8)
+            aba.grid_columnconfigure(i, weight=1, uniform="col", minsize=470)
+            cols.append(f)
+        return cols[0], cols[1]
+
+    def _mostrar_aba(self) -> None:
+        self._abas[self.var_aba.get()].tkraise()
+
+    def _acompanhar(self) -> None:
+        """O sinal e o lugar também mudam pelo balãozinho e pelos atalhos: a tela acompanha."""
+        c = fala.config()
+        if self.var_sinal.get() != c["sinal"]:
+            self.var_sinal.set(c["sinal"])
+        if self.var_lugar.get() != c["balao_lugar"]:
+            self.var_lugar.set(c["balao_lugar"])
+        self.after(1000, self._acompanhar)
+
+    # ------------------------------------------------------------------ abas
+    def _aba_respostas(self, esq: tk.Frame, dir_: tk.Frame) -> None:
+        c = self.c
+        bloco = self._cartao(esq, "Quando chega uma resposta")
+        self.var_sinal = tk.StringVar(value=c["sinal"])
+        for valor, texto in SINAIS:
+            self._opcao(bloco, self.var_sinal, valor, texto, lambda: fala.definir_sinal(self.var_sinal.get()),
+                        CORES_SINAL[valor])
+        self._dica(bloco, "Também dá para trocar no balãozinho, no ícone perto do relógio ou com Ctrl+Alt+L.")
+
+        bloco = self._cartao(esq, "O que ler")
+        self.var_conteudo = tk.StringVar(value=c["conteudo"])
+        for valor, texto in (("completa", "A resposta inteira"), ("curta", "Só avisar que terminou")):
+            self._opcao(bloco, self.var_conteudo, valor, texto,
+                        lambda: fala.salvar_config(conteudo=self.var_conteudo.get()))
+
+        bloco = self._cartao(dir_, "No verde, esperar sozinho quando…")
+        self._chave(bloco, "esperar_microfone", "o microfone estiver em uso (chamada, ditado)")
+        self._chave(bloco, "esperar_som", "outro programa estiver tocando som")
+        self._dica(bloco, "A resposta aparece no balãozinho e espera o seu play, para não falar por cima. "
+                          "O app só vê quem está usando o microfone e o som: ele não grava nada.")
+
+        bloco = self._cartao(dir_, "Ler as respostas")
+        self.var_sem_fone = tk.BooleanVar(value=bool(c["ler_sem_fone"]))
+        for valor, texto in ((True, "Sempre (fone ou caixa de som)"), (False, "Só com um fone conectado")):
+            self._opcao(bloco, self.var_sem_fone, valor, texto,
+                        lambda: fala.salvar_config(ler_sem_fone=self.var_sem_fone.get()))
+
+    def _aba_balao(self, esq: tk.Frame, dir_: tk.Frame) -> None:
+        c = self.c
+        bloco = self._cartao(esq, "Onde ele aparece")
+        self.var_lugar = tk.StringVar(value=c["balao_lugar"])
+        for valor, texto in LUGARES:
+            self._opcao(bloco, self.var_lugar, valor, texto, self._mudou_lugar)
+        self._dica(bloco, "Para mudar de lugar, arraste o balãozinho pela parte de cima.")
+
+        bloco = self._cartao(dir_, "Tirar da lista as que já ouvi")
+        self.var_limpar = tk.IntVar(value=int(c["limpar_ouvidas_min"]))
+        for valor, texto in TEMPOS:
+            self._opcao(bloco, self.var_limpar, valor, texto,
+                        lambda: fala.salvar_config(limpar_ouvidas_min=self.var_limpar.get()))
+        self._dica(bloco, "As que você não ouviu ficam guardadas neste computador por até 24 horas.")
+        self._botao(dir_, "Ver o balãozinho agora", fala.mostrar_balao).pack(anchor="w", pady=8)
+
+    def _aba_voz(self, esq: tk.Frame, dir_: tk.Frame) -> None:
+        c = self.c
+        bloco = self._cartao(esq, "Voz que lê as respostas")
+        self.var_voz = tk.StringVar(value=c["voz"])
+        for vid, nome, desc in vozes.catalogo():
+            self._opcao(bloco, self.var_voz, vid, f"{nome}  ·  {desc}", self._mudou_voz)
+
+        bloco = self._cartao(dir_, "Velocidade da fala")
+        linha = tk.Frame(bloco, bg=CARTAO)
+        linha.pack(fill="x", pady=(2, 0))
+        self.var_vel = tk.DoubleVar(value=c["velocidade"])
+        self._botao(linha, "−  Devagar", lambda: self._passo(-0.1), secundario=True).pack(side="left")
+        self.lbl_vel = tk.Label(linha, fg=TEXTO, bg=CARTAO, width=5, font=F_NUMERO)
+        self.lbl_vel.pack(side="left", padx=6)
+        self._botao(linha, "+  Rápido", lambda: self._passo(+0.1), secundario=True).pack(side="left")
+        self._botao(bloco, "▶  Ouvir exemplo", self._exemplo).pack(anchor="w", pady=(10, 0))
+        self._mostrar_vel()
+
+        bloco = self._cartao(dir_, "Voz do Codex e do Antigravity")
+        self.var_outros = tk.StringVar(value=c["voz_outros"])
+        for valor, texto in (("windows:Maria", "Voz do Windows (não usa a internet)"), ("igual", "A mesma voz do Claude")):
+            self._opcao(bloco, self.var_outros, valor, texto, lambda: fala.salvar_config(voz_outros=self.var_outros.get()))
+        self._dica(bloco, "Com uma voz natural, o texto da resposta vai pela internet para a Microsoft virar fala. "
+                          "As vozes do Windows funcionam só no seu computador.")
+
+    def _aba_fone(self, esq: tk.Frame, dir_: tk.Frame) -> None:
+        c = self.c
+        bloco = self._cartao(esq, "Responder à conversa que ouvi")
+        self._dica(bloco, "Se você tocar o play para falar logo depois de ouvir uma resposta do Claude, o app abre "
+                          "aquela conversa. Depois do prazo, você fala na conversa aberta.", topo=False)
+        self.var_prazo = tk.IntVar(value=int(c["prazo_conversa"]))
+        for m in (0, 2, 5, 10):
+            self._opcao(bloco, self.var_prazo, m, "Nunca trocar de conversa" if m == 0 else f"Até {m} minutos depois",
+                        lambda: fala.salvar_config(prazo_conversa=self.var_prazo.get()))
+
+        bloco = self._cartao(dir_, "Ao fechar a janela no X")
+        self.var_fechar = tk.StringVar(value=c["ao_fechar"])
+        for valor, texto in (("perguntar", "Perguntar o que fazer"), ("bandeja", "Esconder perto do relógio"),
+                             ("encerrar", "Encerrar o app")):
+            self._opcao(bloco, self.var_fechar, valor, texto, lambda: fala.salvar_config(ao_fechar=self.var_fechar.get()))
+
+        bloco = self._cartao(dir_, "Ao ligar o computador")
+        self.var_inicio = tk.BooleanVar(value=os.path.exists(iniciar_com_windows.ATALHO))
+        self._marcar(bloco, self.var_inicio, "Abrir este app sozinho, escondido", self._mudou_inicio)
+
+    def _mudou_lugar(self) -> None:
+        mudar = {"balao_lugar": self.var_lugar.get()}
+        if mudar["balao_lugar"] == "livre" and not fala.config().get("balao_xy"):
+            mudar["balao_xy"] = [400, 300]
+        fala.salvar_config(**mudar)
+        fala.mostrar_balao()
+
+    def _chave(self, pai, campo: str, texto: str) -> None:
+        var = tk.BooleanVar(value=bool(self.c[campo]))
+        setattr(self, "var_" + campo, var)
+        self._marcar(pai, var, texto, lambda: fala.salvar_config(**{campo: var.get()}))
+
+    def _marcar(self, pai, var, texto: str, ao_mudar) -> None:
+        tk.Checkbutton(pai, text="  " + texto, variable=var, command=ao_mudar, anchor="w", font=F_TEXTO, fg=TEXTO,
+                       bg=CARTAO, selectcolor=SELECIONADO, activebackground=PASSAR, activeforeground=TEXTO,
+                       highlightthickness=0, bd=0, padx=6, pady=6, cursor="hand2").pack(fill="x")
 
     # ------------------------------------------------------------------
     def _cartao(self, pai, titulo: str) -> tk.Frame:
@@ -132,13 +219,13 @@ class Configuracoes(tk.Toplevel):
 
     def _dica(self, pai, texto: str, topo: bool = True) -> None:
         tk.Label(pai, text=texto, font=F_DICA, fg=DICA, bg=CARTAO, anchor="w", justify="left",
-                 wraplength=420).pack(fill="x", pady=(8, 0) if topo else (0, 8))
+                 wraplength=round(440 * self.winfo_fpixels("1i") / 96)).pack(fill="x", pady=(8, 0) if topo else (0, 8))
 
-    def _opcao(self, pai, var: tk.Variable, valor, texto: str, ao_mudar) -> None:
+    def _opcao(self, pai, var: tk.Variable, valor, texto: str, ao_mudar, cor: str = TEXTO) -> None:
         """Opção que parece uma faixa clicável: a escolhida fica azul."""
         b = tk.Radiobutton(pai, text=texto, variable=var, value=valor, command=ao_mudar, indicatoron=False,
-                           anchor="w", font=F_TEXTO, fg=TEXTO, bg=CARTAO, selectcolor=SELECIONADO,
-                           activebackground=PASSAR, activeforeground=TEXTO, relief="flat", offrelief="flat",
+                           anchor="w", font=F_TEXTO, fg=cor, bg=CARTAO, selectcolor=SELECIONADO,
+                           activebackground=PASSAR, activeforeground=cor, relief="flat", offrelief="flat",
                            bd=0, padx=12, pady=7, highlightthickness=0, cursor="hand2", takefocus=True)
         b.pack(fill="x", pady=1)
         b.bind("<Enter>", lambda e: b.config(bg=PASSAR))
@@ -180,6 +267,17 @@ def abrir(master: tk.Misc) -> Configuracoes:
 
 
 if __name__ == "__main__":
+    import ctypes
+    import sys
+    aberta = ctypes.windll.user32.FindWindowW(None, TITULO)
+    if aberta:  # já está aberta (pelo app ou pelo balãozinho): só traz para a frente
+        ctypes.windll.user32.ShowWindow(aberta, 9)
+        ctypes.windll.user32.SetForegroundWindow(aberta)
+        sys.exit(0)
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except OSError:
+        pass
     raiz = tk.Tk()
     raiz.withdraw()
     janela = Configuracoes(raiz)

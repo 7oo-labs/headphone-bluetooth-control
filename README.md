@@ -36,10 +36,10 @@ Primeira vez em outra máquina:
 python -m pip install comtypes
 ```
 
-Testes do núcleo:
+Testes (não tocam som nem abrem janelas):
 
 ```powershell
-python -m unittest -v test_core
+python -m unittest discover -p "test_*.py"
 ```
 
 ## Arquivos
@@ -52,26 +52,32 @@ python -m unittest -v test_core
 | `input_service.py` | **Serviço de escuta** em processo separado. Com o Tkinter no mesmo processo, o Windows não chama o gancho de teclado. |
 | `app.py` | Interface (Tkinter), ações, log e perfil. |
 | `respostas.py` | Transforma a resposta da IA em texto para ouvir (tira código, links, tabelas). Portátil. |
-| `fala.py` | **Narrador**: fila de mensagens faladas no fone, com parar/repetir/modos. |
+| `fala.py` | Porta de entrada da leitura: manda mensagens e comandos ao balãozinho e guarda as configurações. |
+| `balao.py` | **Balãozinho de respostas**: uma linha por mensagem, semáforo, linha do tempo. Abre e fecha sozinho. |
+| `mensagens.py` | As regras da lista: quem fala agora, quem espera, o que sai. Sem tela e sem som. |
+| `tocador.py` | Junta os pedaços de voz numa linha do tempo só: pausar, continuar e pular. |
+| `som_em_uso.py` | Percebe microfone em uso e outro programa tocando som. Não grava nada. |
+| `janela_sem_foco.py` | Janela por cima de tudo que não rouba o foco. |
+| `abrir_conversa.py` | O botão "Abrir": leva até a conversa no Claude, no Codex ou no Antigravity. |
 | `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
-| `vozes.py` | As vozes do narrador (Windows e vozes naturais), com velocidade e interrupção. |
+| `vozes.py` | As vozes (Windows e vozes naturais) e a velocidade. |
 | `iniciar_com_windows.py` | Liga/desliga a abertura automática do app ao entrar no Windows. |
 | `ditado.py` | Apertar para falar: liga/desliga o ditado do programa em foco e envia, pela acessibilidade. |
 | `amostras_de_voz.py` | Toca amostras para escolher a voz e a velocidade. |
-| `gancho_claude.py` | Chamado pelo Claude Code quando uma resposta termina ou ele precisa de você. |
+| `gancho_claude.py` | Chamado pelo Claude Code, pelo Codex ou pelo Antigravity quando uma resposta termina. |
 | `mapeamento.txt` | Suas regras (criado na primeira execução e recarregado ao salvar). |
 | `logs/` | Log CSV de cada sessão e perfis exportados. |
 | `csharp-legado/` | Primeira versão em C#. O Smart App Control bloqueia o .exe sem assinatura. |
 
 ## Uso do dia a dia
 
-- **Janela simples**: mostra se o app está ativo, se a leitura está ligada e em qual saída o som está indo.
+- **Janela simples**: mostra se o app está ativo, a cor do sinal e em qual saída o som está indo.
   Os detalhes técnicos (eventos, gestos, perfil) ficam em "Mostrar detalhes técnicos".
-- **Ícone perto do relógio**: clique abre a janela; botão direito tem Pausar, Ler respostas, Calar a leitura,
-  Configurações e Encerrar.
-- **Fechar no X**: pergunta se esconde perto do relógio (continua funcionando) ou encerra (para tudo:
-  botões, leitura e ditado). A escolha pode ser lembrada; dá para mudar nas Configurações.
-- **Pausar tudo**: o fone volta a ser só play/pausa e nada é lido, até você retomar.
+- **Ícone perto do relógio**: tem a cor do sinal. Clique abre a janela; o botão direito tem Pausar, as três cores,
+  Ver as respostas, Calar a leitura, Configurações e Encerrar.
+- **Fechar no X**: pergunta se esconde perto do relógio (continua funcionando) ou encerra os botões e o
+  ditado. As respostas ainda chegam no balãozinho; para não ouvir nada, deixe o sinal no vermelho. A escolha pode ser lembrada; dá para mudar nas Configurações.
+- **Pausar tudo**: o fone volta a ser só play/pausa, até você retomar. A leitura em curso para.
 - **Durante a leitura**: um toque no play pausa; outro toque continua de onde parou. Próxima ou anterior
   encerram a leitura (aí o play já começa um comando novo).
 
@@ -79,7 +85,7 @@ python -m unittest -v test_core
 |---|---|
 | Ctrl+Alt+F | Falar com o Claude (liga o ditado; de novo, envia) |
 | Ctrl+Alt+S | Calar a leitura |
-| Ctrl+Alt+L | Ligar/desligar a leitura (ex.: ao usar o modo de voz ao vivo do Claude) |
+| Ctrl+Alt+L | Trocar o sinal: verde, amarelo, vermelho |
 | Ctrl+Alt+R | Repetir a última resposta |
 | Ctrl+Alt+A | Ativar/pausar o app |
 
@@ -110,12 +116,39 @@ Ele nunca clica em posições da tela.
 ## Ouvir as respostas da IA no fone
 
 Quando o Claude Code termina uma resposta, você ouve um sinal suave, o nome do projeto e a resposta (sem
-código, links e tabelas; respostas longas param em ~1500 letras). Quando ele pede permissão, toca outro sinal
+código, links e tabelas). Quando ele pede permissão, toca outro sinal
 e avisa qual projeto está esperando. Não precisa de foco na janela nem do app aberto.
 
-- **Calar:** um toque no play do fone enquanto ele fala (com o app aberto e "Capturar mídia" marcado).
-- **Repetir, ligar, só avisar, desligar:** ações `fala: repetir`, `fala: ligar`, `fala: curta`, `fala: desligar`
-  no `mapeamento.txt`.
+### O balãozinho
+
+Um balãozinho sobe perto do relógio, com **uma linha para cada resposta** e o nome de onde ela veio. Ele fica por
+cima de tudo e não tira o foco de onde você está digitando ou ditando.
+
+- **Play / pausa** em cada linha. Dá para ouvir outra e voltar: a leitura continua de onde parou.
+- **Linha do tempo:** clique num ponto para pular até ele.
+- **Abrir:** vai até a conversa. Se não achar a conversa, abre só o programa e avisa.
+- **X** tira a linha; **Limpar** tira as já ouvidas (ou todas, se nenhuma foi ouvida).
+- As ouvidas saem sozinhas depois de 5 minutos. As não ouvidas ficam até 24 horas, só neste computador.
+- Sem ninguém mexer, ele encolhe para "3 esperando ▶". Arraste pela parte de cima para mudar de lugar.
+
+**O semáforo** (clique nele para trocar):
+
+| Cor | Quando chega uma resposta |
+|---|---|
+| Verde | Fala na hora, uma de cada vez |
+| Amarelo | O balãozinho aparece e espera o seu play |
+| Vermelho | Não fala nem aparece; fica guardada |
+
+No verde, ele **espera sozinho** enquanto o microfone está em uso (chamada, ditado) ou outro programa toca som, e
+só fala quando você der play. As duas esperas podem ser desligadas nas Configurações.
+
+**Pelo fone:** com o amarelo escolhido e algo esperando, o play lê a próxima. Para ditar nessa hora, use Ctrl+Alt+F.
+
+Ações para o `mapeamento.txt`: `fala: ouvir`, `fala: repetir`, `fala: parar`, `fala: ligar` (verde),
+`fala: esperar` (amarelo), `fala: desligar` (vermelho), `fala: curta` (só avisa que terminou), `fala: completa`
+(volta a ler a resposta inteira).
+
+### Ligar no Claude Code
 
 Para ligar, acrescente em `%USERPROFILE%\.claude\settings.json` (troque os caminhos pelos seus):
 
@@ -133,6 +166,26 @@ Para ligar, acrescente em `%USERPROFILE%\.claude\settings.json` (troque os camin
 Use `command` + `args` (o programa é chamado direto). No app do Claude para Windows, a forma com uma linha só de
 comando exige o Git Bash e falha com "requires bash but Git Bash was not found".
 
+### Ligar no Codex e no Antigravity (em teste)
+
+Os dois têm um gancho `Stop`. Crie o arquivo com o seu caminho (sem espaços):
+
+- Codex, em `%USERPROFILE%\.codex\hooks.json`; depois aprove o gancho em Settings > Hooks:
+
+```json
+{"hooks": {"Stop": [{"hooks": [{"type": "command", "timeout": 15,
+  "command": "C:\\caminho\\Python313\\python.exe C:\\caminho\\headphone-bluetooth-control\\gancho_claude.py --app codex"}]}]}}
+```
+
+- Antigravity, em `%USERPROFILE%\.gemini\config\hooks.json`:
+
+```json
+{"balaozinho": {"Stop": [{"type": "command", "timeout": 10,
+  "command": "C:/caminho/Python313/python.exe C:/caminho/headphone-bluetooth-control/gancho_claude.py --app antigravity"}]}}
+```
+
+As respostas deles são lidas pela voz do Windows, sem internet, até você escolher outra nas Configurações.
+
 `logs/gancho.log` mostra cada aviso recebido (só os nomes dos campos, nunca o texto).
 
 ### Escolher a voz
@@ -142,7 +195,7 @@ O jeito mais fácil é a tela **Configurações**. Ela mostra todas as vozes do 
 Configurações do Windows → Hora e idioma → Fala → Adicionar vozes. Elas aparecem sozinhas na lista.
 
 As vozes naturais dependem da velocidade do serviço da Microsoft: às vezes demoram alguns segundos para começar.
-O narrador prepara até 3 trechos ao mesmo tempo para evitar pausas no meio da leitura.
+O app prepara até 3 trechos ao mesmo tempo para evitar pausas no meio da leitura.
 
 ```
 python amostras_de_voz.py              (ouve as 6 vozes, numeradas)
@@ -162,7 +215,7 @@ python amostras_de_voz.py escolher 3 1.2
 
 As vozes naturais (2 a 6) são as do "Ler em voz alta" do Microsoft Edge (pacote `edge-tts`, instale com
 `python -m pip install edge-tts`). **Elas precisam de internet, e o texto lido é enviado à Microsoft para virar
-áudio.** Sem internet, o narrador volta sozinho para a voz do Windows. Pelo fone: `fala: trocar voz`,
+áudio.** Sem internet, a leitura volta sozinha para a voz do Windows. Pelo fone: `fala: trocar voz`,
 `fala: mais rápido` e `fala: mais devagar`.
 
 ## Como descobrir o que o seu fone faz

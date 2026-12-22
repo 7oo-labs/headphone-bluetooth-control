@@ -26,6 +26,8 @@ NOMES_MICROFONE = ("ditar", "parar ditado", "parar de ditar", "pressione e segur
 ATALHOS_MICROFONE = ("shift+f10",)
 NOMES_ENVIAR = ("enviar mensagem", "enviar", "send message", "send")
 NOMES_CAMPO = ("prompt", "mensagem", "message", "reply")
+PAROU_SOZINHO_ATE = 1800.0  # se o ditado parou sozinho, quanto tempo o play ainda envia o texto
+CONFERIR_ATE = 180.0  # segundos esperando o "pode enviar"; depois disso o play volta a ser "falar"
 SUFIXOS_TITULO = (", renomear sessão", ", rename session")
 
 
@@ -187,17 +189,24 @@ class Ditado:
                  ler: Callable[[str], None] | None = None,
                  destino: Callable[[], str | None] | None = None,
                  destino_usado: Callable[[], None] | None = None,
-                 dizer: Callable[[str], None] | None = None) -> None:
+                 dizer: Callable[[str], None] | None = None,
+                 marcar: Callable[[bool], None] | None = None) -> None:
         self.avisar = avisar
         self.sons = sons
         self.ler = ler            # lê em voz alta o texto que ficou para conferir
         self.destino = destino    # título da conversa que avisou há pouco (ela recebe a resposta)
         self.destino_usado = destino_usado
         self.dizer = dizer        # aviso falado curto ("Enviado para ...")
+        self.marcar = marcar      # avisa que há um ditado em curso: nenhuma resposta fala por cima
         self._trocou_para = None  # título, se o app trocou de conversa ao começar este ditado
         self._fila: queue.Queue = queue.Queue()
         self._gravando_em = None  # janela onde o ditado foi ligado
         self._texto_inicial = ""  # o que já estava no campo antes de começar a falar
+        self._conferir_ate = 0.0
+        self._sozinho = False     # o ditado parou sem o app pedir (silêncio, clique): o play ainda envia
+        self._conversa = None     # em qual conversa ele parou
+        self.lendo_aviso = None   # diz se o texto para conferir ainda está sendo lido
+        self._parado = self._sem_ver = 0   # quantas olhadas seguidas com o ditado desligado / sem achar o botão
         self._conferir = None     # (janela, texto) parado sem enviar, esperando o "pode enviar"
         threading.Thread(target=self._trabalhar, daemon=True, name="ditado").start()
 
@@ -209,6 +218,10 @@ class Ditado:
     def conferindo(self) -> bool:
         return self._conferir is not None
 
+    @property
+    def parou_sozinho(self) -> bool:
+        return self.conferindo and self._sozinho
+
     def alternar(self, enviar: bool = True) -> None:
         """Play: liga o ditado; se já está gravando, para e envia; se está conferindo, envia."""
         self._fila.put(("alternar", enviar))
@@ -216,9 +229,6 @@ class Ditado:
     def parar_para_conferir(self) -> None:
         """Outro botão durante o ditado: para, NÃO envia e lê o texto para você conferir."""
         self._fila.put(("conferir", False))
-
-    def esquecer_conferencia(self) -> None:
-        self._conferir = None
 
     def cancelar(self) -> None:
         self._fila.put(("cancelar", False))
@@ -229,10 +239,23 @@ class Ditado:
             import sons
             sons.tocar(nome)
 
+    def _marcar(self, ligado: bool) -> None:
+        if self.marcar:
+            try:
+                self.marcar(ligado)
+            except OSError:
+                pass
+
     def _trabalhar(self) -> None:
         uia = _UIA()
         while True:
-            cmd, enviar = self._fila.get()
+            try:
+                espera = 1.0 if self.gravando or self.conferindo else None
+                cmd, enviar = self._fila.get(timeout=3.0 if self.parou_sozinho else espera)
+            except queue.Empty:
+                self._acompanhar(uia)
+                continue
+            self._parado = self._sem_ver = 0
             try:
                 self.avisar(self._executar(uia, cmd, enviar))
             except ErroDitado as ex:
@@ -242,18 +265,74 @@ class Ditado:
             except Exception as ex:  # noqa: BLE001
                 self._gravando_em = None
                 self.avisar(f"ditado ERRO: {ex}")
+            self._marcar(self.gravando or (self.conferindo and not self._sozinho))
+
+    def _acompanhar(self, uia: _UIA) -> None:
+        """O ditado pode acabar sem passar por nós: a pessoa envia com Enter ou no mouse, ou o Claude para sozinho
+        depois de um silêncio. Sem isto, as respostas ficariam esperando um ditado que já terminou."""
+        if self.conferindo and not self.gravando:
+            if self.lendo_aviso and self.lendo_aviso():  # o prazo só conta depois que a leitura acaba
+                self._conferir_ate = max(self._conferir_ate, time.monotonic() + CONFERIR_ATE)
+            try:
+                campo = uia.campo(self._conferir[0])
+                enviado = campo is not None and not uia.texto(campo).strip()
+            except Exception:  # noqa: BLE001
+                enviado = False
+            if enviado or time.monotonic() > self._conferir_ate:
+                self._conferir = None
+                self._marcar(False)
+                self.avisar("conferência encerrada: " + ("enviado à mão" if enviado else "passou o prazo"))
+            return
+        try:
+            mic = uia.microfone(self._gravando_em)
+            ligado = None if mic is None else uia.estado(mic) == 1
+        except Exception:  # noqa: BLE001
+            ligado = None
+        self._sem_ver = self._sem_ver + 1 if ligado is None else 0
+        self._parado = self._parado + 1 if ligado is False else 0
+        if self._parado != 3 and self._sem_ver != 10:
+            return
+        self._marcar(False)  # as respostas podem voltar a falar
+        try:
+            texto = uia.texto(uia.campo(self._gravando_em)).strip()
+        except Exception:  # noqa: BLE001
+            texto = ""
+        if not texto or texto == self._texto_inicial:
+            self._gravando_em = None
+            self.avisar("ditado encerrado fora do app (enviado à mão?)")
+        else:  # o texto ainda está lá: o próximo play envia
+            try:
+                self._conversa = uia.conversa_aberta(self._gravando_em)
+            except Exception:  # noqa: BLE001
+                self._conversa = None
+            self._conferir, self._sozinho = (self._gravando_em, texto), True
+            self._conferir_ate = time.monotonic() + PAROU_SOZINHO_ATE
+            self._gravando_em = None
+            self.avisar("o ditado parou sozinho; o play envia o texto")
 
     def _executar(self, uia: _UIA, cmd: str, enviar: bool) -> str:
         if cmd == "alternar" and self._conferir and not self._gravando_em:
             janela, conferido = self._conferir
-            self._conferir = None
-            campo = uia.campo(janela)
-            if campo is not None and uia.texto(campo).strip() == conferido:
-                como = uia.enviar(janela, campo)
-                self._som("enviado")
-                return f"enviado depois de conferir ({como}): {len(conferido)} letras"
+            sozinho, self._conferir, self._sozinho = self._sozinho, None, False
+            mic = uia.microfone(janela) if sozinho else None
+            if mic is not None and uia.estado(mic) == 1:
+                self._gravando_em = janela  # a pessoa voltou a ditar: segue como um ditado em curso
+            else:
+                campo = uia.campo(janela)
+                texto = uia.texto(campo).strip() if campo is not None else ""
+                # parou sozinho: vale o texto como está, se ainda for a mesma conversa
+                if texto and (texto == conferido or (sozinho and uia.conversa_aberta(janela) == self._conversa)):
+                    if sozinho and not enviar:
+                        return "texto no campo, sem enviar"
+                    como = uia.enviar(janela, campo)
+                    self._som("enviado")
+                    if sozinho and self._trocou_para and self.dizer:
+                        self.dizer(f"Enviado para {self._trocou_para}.")
+                    return f"enviado depois de conferir ({como}): {len(texto)} letras"
             # o texto mudou (você editou ou enviou à mão): segue como um toque normal
 
+        if cmd == "conferir" and self.parou_sozinho:
+            self._gravando_em, self._conferir, self._sozinho = self._conferir[0], None, False  # lê para conferir
         janela = self._gravando_em or uia.janela_em_foco()
         mic = uia.microfone(janela)
         if mic is None and self._gravando_em:
@@ -279,9 +358,10 @@ class Ditado:
                 if gravando:
                     uia.desligar(janela)
                 self._gravando_em = None
-                self._conferir = None
+                self._conferir, self._sozinho = None, False
                 return "ditado cancelado"
             self._trocou_para = None
+            self._marcar(True)  # já: achar a conversa demora, e uma resposta poderia começar a falar no meio
             alvo = self.destino() if self.destino else None
             if alvo:
                 if self.destino_usado:
@@ -315,7 +395,8 @@ class Ditado:
             self._som("aviso")
             return f"ditado desligado: nenhum texto novo (campo com {len(texto)} letras)"
         if cmd == "conferir":
-            self._conferir = (janela, texto)
+            self._conferir, self._sozinho = (janela, texto), False
+            self._conferir_ate = time.monotonic() + CONFERIR_ATE
             self._som("revisar")
             if self.ler:
                 self.ler(texto)

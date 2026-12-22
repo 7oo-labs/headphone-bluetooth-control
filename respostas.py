@@ -1,4 +1,4 @@
-"""Transforma avisos de agentes de IA (Claude Code, Codex) em frases para ouvir.
+"""Transforma avisos de agentes de IA (Claude Code, Codex, Antigravity) em frases para ouvir.
 
 Parte portátil: só texto e JSON, sem nada do Windows.
 """
@@ -7,11 +7,22 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import time
 
 LIMITE_PADRAO = 0        # 0 = lê a resposta inteira (um limite opcional virá nas configurações)
 PALAVRAS_POR_MINUTO = 160
 AVISAR_DURACAO_ACIMA = 60  # segundos: respostas mais longas ganham um aviso de quanto tempo vai levar
+
+
+NOMES_APPS = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+
+
+def frase_de_fim(app: str, projeto: str) -> str:
+    if app in ("", "claude"):
+        return f"{projeto} terminou."
+    nome = NOMES_APPS.get(app, app)
+    return f"{nome} terminou." if projeto in ("", "O agente") else f"{nome} terminou, em {projeto}."
 
 
 def aviso_de_duracao(texto: str, velocidade: float = 1.0) -> str:
@@ -154,7 +165,8 @@ def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int
     evento = dados.get("hook_event_name") or dados.get("type") or ""
     projeto = nome_do_projeto(dados.get("cwd"))
     origem = {"projeto": projeto, "conversa": titulo_da_conversa(dados.get("transcript_path")),
-              "sessao": dados.get("session_id")}
+              "sessao": dados.get("session_id"), "app": "claude",
+              "destino": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""}
 
     if evento == "Notification":
         tipo_aviso = dados.get("notification_type") or ""
@@ -179,3 +191,83 @@ def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int
         return {"tipo": "fim", "texto": texto, **origem}
 
     return None
+
+
+# --------------------------------------------------------------------------- Codex e Antigravity
+
+PASTA_CODEX = os.path.join(os.path.expanduser("~"), ".codex")
+PASTA_ANTIGRAVITY = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity")
+
+
+def _consultar(banco: str, sql: str, *valores) -> dict:
+    """Uma linha de um banco dos outros programas, só para leitura. Vazio se não der."""
+    try:
+        con = sqlite3.connect(f"file:{banco}?mode=ro", uri=True, timeout=1)
+        try:
+            con.row_factory = sqlite3.Row
+            linha = con.execute(sql, valores).fetchone()
+            return dict(linha) if linha else {}
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+
+
+def _fim(app: str, projeto: str, conversa: str, sessao: str, turno: str, bruto: str, velocidade: float) -> dict:
+    resposta = limpar_para_fala(bruto)
+    partes = [frase_de_fim(app, projeto), aviso_de_duracao(resposta, velocidade), resposta]
+    return {"tipo": "fim", "app": app, "projeto": projeto, "conversa": conversa or "", "sessao": sessao,
+            "turno": turno, "texto": " ".join(p for p in partes if p)}
+
+
+def mensagem_do_codex(dados: dict, velocidade: float = 1.0) -> dict | None:
+    """Gancho Stop do Codex. As conversas internas dele (subagentes, revisão) não são avisadas."""
+    if dados.get("hook_event_name") != "Stop" or not dados.get("session_id"):
+        return None
+    sessao = dados["session_id"]
+    t = _consultar(os.path.join(PASTA_CODEX, "state_5.sqlite"), "select * from threads where id = ?", sessao)
+    if t.get("thread_source") in ("subagent", "guardian_review"):
+        return None
+    bruto = dados.get("last_assistant_message") or ""
+    return _fim("codex", nome_do_projeto(dados.get("cwd")), t.get("name") or "", sessao,
+                dados.get("turn_id") or "", bruto, velocidade)
+
+
+def _resposta_do_antigravity(caminho: str) -> str:
+    """O último texto do agente que não chama ferramentas (o arquivo completo não corta respostas longas)."""
+    completo = os.path.join(os.path.dirname(caminho or ""), "transcript_full.jsonl")
+    try:
+        with open(completo if os.path.exists(completo) else caminho, encoding="utf-8", errors="replace") as f:
+            linhas = f.readlines()
+    except (OSError, TypeError):
+        return ""
+    for linha in reversed(linhas):
+        try:
+            d = json.loads(linha)
+        except ValueError:
+            continue
+        if d.get("type") == "USER_INPUT":
+            return ""
+        if d.get("type") == "PLANNER_RESPONSE" and d.get("content") and not d.get("tool_calls"):
+            return str(d["content"])
+    return ""
+
+
+def mensagem_do_antigravity(dados: dict, velocidade: float = 1.0) -> dict | None:
+    """Gancho Stop do Antigravity. Ignora pausas no meio do trabalho, cancelamentos e subagentes."""
+    if dados.get("hookEventName") not in (None, "Stop") or not dados.get("conversationId"):
+        return None
+    id_, raiz = dados["conversationId"], dados.get("rootConversationId")
+    if dados.get("fullyIdle") is False or dados.get("terminationReason") == "USER_CANCELED" or (raiz and raiz != id_):
+        return None
+    c = _consultar(os.path.join(PASTA_ANTIGRAVITY, "conversation_summaries.db"),
+                   "select title, nesting_depth from conversation_summaries where conversation_id = ?", id_)
+    if c.get("nesting_depth"):
+        return None
+    pastas = dados.get("workspacePaths") or []
+    projeto = nome_do_projeto(pastas[0] if pastas else None)
+    bruto = dados.get("finalModelOutput") or _resposta_do_antigravity(dados.get("transcriptPath"))
+    if not bruto and dados.get("terminationReason") == "ERROR":
+        bruto = "Parou por causa de um erro."
+    turno = dados.get("executionNum")
+    return _fim("antigravity", projeto, c.get("title") or "", id_, "" if turno is None else str(turno), str(bruto), velocidade)

@@ -1,12 +1,11 @@
-"""Narrador: lê em voz alta, no fone, as mensagens que chegam numa fila de arquivos.
+"""Porta de entrada da leitura em voz alta: qualquer programa manda uma mensagem ou um comando por aqui.
 
-- Quem quer falar chama falar({...}). A mensagem vira um arquivo em .fala/ e o narrador é
-  aberto em segundo plano, se ainda não estiver rodando (só existe um por vez).
-- O narrador fala uma mensagem de cada vez, na ordem, e fecha sozinho quando a fila esvazia.
-- parar() interrompe a fala e descarta a fila; repetir() lê de novo a última mensagem.
-- Modo (arquivo .fala/modo.txt): "completa" (lê a resposta), "curta" (só avisa) ou "desligada".
+- Quem quer falar chama falar({...}). A mensagem vira um arquivo em .fala/ e o balãozinho (balao.py) é
+  aberto em segundo plano, se ainda não estiver rodando (só existe um por vez). É ele quem mostra e fala.
+- Comandos (pausar, encerrar, repetir...) também são arquivos pequenos, lidos na ordem pelo balãozinho.
+- Sinal: "verde" (lê ao chegar), "amarelo" (mostra e espera o play) ou "vermelho" (guarda sem mostrar).
 
-Rodar `python fala.py` executa o narrador.
+Este arquivo não toca som nem desenha nada: por isso pode ser usado pelos ganchos sem atrasar os agentes.
 """
 from __future__ import annotations
 
@@ -16,40 +15,124 @@ import json
 import os
 import subprocess
 import sys
-import threading
 import time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-PASTA = os.path.join(AQUI, ".fala")
-ARQ_PARAR = os.path.join(PASTA, "parar")
-ARQ_ULTIMA = os.path.join(PASTA, "ultima.json")
-ARQ_MODO = os.path.join(PASTA, "modo.txt")
-ARQ_CONVERSA = os.path.join(PASTA, "conversa.json")
-ARQ_FALANDO = os.path.join(PASTA, "falando")  # existe só enquanto a voz está de fato falando
-ARQ_CONFIG = os.path.join(PASTA, "config.json")
-MUTEX = "Local\\HeadphoneBluetoothControl.Narrador"
-MODOS = ("completa", "curta", "desligada")
-CONFIG_PADRAO = {"voz": "windows:Maria", "velocidade": 1.0, "ler_sem_fone": True, "ao_fechar": "perguntar"}
+PASTA = os.environ.get("HBC_PASTA") or os.path.join(AQUI, ".fala")  # HBC_PASTA: usado só nos testes
+MUTEX = "Local\\HeadphoneBluetoothControl.Narrador" + (".teste" if os.environ.get("HBC_PASTA") else "")
+
+SINAIS = ("verde", "amarelo", "vermelho")
+NOMES_SINAIS = {"verde": "Falar", "amarelo": "Esperar", "vermelho": "Calado"}
+CONFIG_PADRAO = {
+    "voz": "windows:Maria",
+    "voz_outros": "windows:Maria",   # Codex e Antigravity: sem internet até a pessoa escolher outra ("igual" = a mesma)
+    "velocidade": 1.0,
+    "sinal": "verde",
+    "conteudo": "completa",          # "completa" (lê a resposta) ou "curta" (só avisa que terminou)
+    "esperar_microfone": True,       # microfone em uso: mostra e espera o play
+    "esperar_som": True,             # outro programa tocando som: idem
+    "ler_sem_fone": True,
+    "limpar_ouvidas_min": 5,         # tira da lista depois de ouvida (0 = na hora, -1 = só quando a pessoa limpar)
+    "balao_lugar": "direita-baixo",  # ou direita-cima, esquerda-baixo, esquerda-cima, livre (arrastado)
+    "balao_xy": None,
+    "prazo_conversa": 5,
+    "ao_fechar": "perguntar",
+}
 
 _k32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
 
 
-# --------------------------------------------------------------------------- voz e velocidade
+def _arq(nome: str) -> str:
+    return os.path.join(PASTA, nome)
+
+
+# --------------------------------------------------------------------------- arquivos sem susto
+# No Windows, trocar ou apagar um arquivo que alguém está lendo falha por um instante: por isso as tentativas.
+
+def _insistir(acao, tentativas: int = 25, espera: float = 0.02):
+    for i in range(tentativas):
+        try:
+            return acao()
+        except FileNotFoundError:
+            raise
+        except OSError:
+            if i == tentativas - 1:
+                raise
+            time.sleep(espera)
+
+
+def gravar_json(caminho: str, dados) -> None:
+    """Grava inteiro ou não grava: quem lê nunca vê um arquivo pela metade."""
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    tmp = f"{caminho}.{os.getpid()}-{time.time_ns()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dados, f, ensure_ascii=False, indent=2)
+    try:
+        _insistir(lambda: os.replace(tmp, caminho))
+    except OSError:
+        os.remove(tmp)
+        raise
+
+
+def ler_json(caminho: str):
+    """O conteúdo, ou None se não existe ou não é válido."""
+    try:
+        def ler():
+            with open(caminho, encoding="utf-8") as f:
+                return json.load(f)
+        return _insistir(ler)
+    except (OSError, ValueError):
+        return None
+
+
+def apagar(caminho: str) -> bool:
+    try:
+        _insistir(lambda: os.remove(caminho))
+        return True
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------------------- configurações
 
 def config() -> dict:
-    try:
-        with open(ARQ_CONFIG, encoding="utf-8") as f:
-            return {**CONFIG_PADRAO, **json.load(f)}
-    except (OSError, ValueError):
-        return dict(CONFIG_PADRAO)
+    salvo = ler_json(_arq("config.json")) or {}
+    if "sinal" not in salvo:  # versões antigas guardavam o modo num arquivo separado
+        try:
+            with open(_arq("modo.txt"), encoding="utf-8") as f:
+                antigo = f.read().strip().lower()
+        except OSError:
+            antigo = ""
+        if antigo == "desligada":
+            salvo["sinal"] = "vermelho"
+        elif antigo == "curta":
+            salvo["conteudo"] = "curta"
+    return {**CONFIG_PADRAO, **salvo}
 
 
 def salvar_config(**mudancas) -> dict:
     c = {**config(), **mudancas}
-    os.makedirs(PASTA, exist_ok=True)
-    with open(ARQ_CONFIG, "w", encoding="utf-8") as f:
-        json.dump(c, f, ensure_ascii=False, indent=2)
+    gravar_json(_arq("config.json"), c)
     return c
+
+
+def sinal() -> str:
+    s = config()["sinal"]
+    return s if s in SINAIS else "verde"
+
+
+def definir_sinal(s: str) -> None:
+    if s not in SINAIS:
+        raise ValueError(f"sinal desconhecido: {s}")
+    salvar_config(sinal=s)
+    if balao_aberto():
+        comando("sinal")  # o balãozinho relê e se ajusta na hora
+
+
+def proximo_sinal() -> str:
+    novo = SINAIS[(SINAIS.index(sinal()) + 1) % len(SINAIS)]
+    definir_sinal(novo)
+    return novo
 
 
 def ajustar_velocidade(passo: float) -> float:
@@ -68,87 +151,35 @@ def proxima_voz() -> str:
     return nova
 
 
-# --------------------------------------------------------------------------- uso pelos outros programas
+# --------------------------------------------------------------------------- o balãozinho está aberto?
 
-def modo() -> str:
-    try:
-        with open(ARQ_MODO, encoding="utf-8") as f:
-            m = f.read().strip().lower()
-        return m if m in MODOS else "completa"
-    except OSError:
-        return "completa"
-
-
-def definir_modo(m: str) -> None:
-    if m not in MODOS:
-        raise ValueError(f"modo desconhecido: {m}")
-    os.makedirs(PASTA, exist_ok=True)
-    with open(ARQ_MODO, "w", encoding="utf-8") as f:
-        f.write(m)
-
-
-def leitura_ligada() -> bool:
-    return modo() != "desligada"
-
-
-def alternar_leitura() -> bool:
-    """Liga/desliga a leitura das respostas (ex.: ao usar o modo de voz ao vivo do Claude). Devolve o novo estado."""
-    if leitura_ligada():
-        salvar_config(modo_antes_de_pausar=modo())
-        definir_modo("desligada")
-        parar()
-        return False
-    definir_modo(config().get("modo_antes_de_pausar") or "completa")
-    return True
-
-
-def esta_falando() -> bool:
-    """Está lendo algo agora? (o narrador fica aberto uns 2 s depois de terminar; isso não conta)."""
-    return os.path.exists(ARQ_FALANDO) and _narrador_aberto()
-
-
-def _narrador_aberto() -> bool:
+def _mutex_existe(nome: str) -> bool:
     if _k32 is None:
         return False
     _k32.OpenMutexW.restype = ctypes.c_void_p
-    h = _k32.OpenMutexW(0x00100000, False, MUTEX)  # SYNCHRONIZE
+    h = _k32.OpenMutexW(0x00100000, False, nome)  # SYNCHRONIZE
     if h:
         _k32.CloseHandle(ctypes.c_void_p(h))
-        return True
-    return False
+    return bool(h)
 
 
-def _fila() -> list[str]:
-    return sorted(glob.glob(os.path.join(PASTA, "fila-*.json")))
+def app_aberto() -> bool:
+    return _mutex_existe("Local\\HeadphoneBluetoothControl.App")
 
 
-def _limpar_fila() -> None:
-    for p in _fila():
-        try:
-            os.remove(p)
-        except OSError:
-            pass
+def balao_aberto() -> bool:
+    return _mutex_existe(MUTEX)
 
 
-def enfileirar(msg: dict) -> None:
-    os.makedirs(PASTA, exist_ok=True)
-    nome = os.path.join(PASTA, f"fila-{time.time_ns():020d}-{os.getpid()}.json")
-    with open(nome + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(msg, f, ensure_ascii=False)
-    os.replace(nome + ".tmp", nome)
-
-
-def iniciar_narrador() -> None:
-    if _narrador_aberto():
+def abrir_balao() -> None:
+    if balao_aberto():
         return
-    if os.path.exists(ARQ_PARAR):
-        os.remove(ARQ_PARAR)  # pedido de parar antigo, de quando nada estava falando
     pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
     exe = pyw if os.path.exists(pyw) else sys.executable
     flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     for extra in (0x01000000, 0):    # tenta sair do "job" do processo pai (CREATE_BREAKAWAY_FROM_JOB)
         try:
-            subprocess.Popen([exe, os.path.abspath(__file__)], cwd=AQUI, creationflags=flags | extra,
+            subprocess.Popen([exe, os.path.join(AQUI, "balao.py")], cwd=AQUI, creationflags=flags | extra,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              close_fds=True)
             return
@@ -156,225 +187,163 @@ def iniciar_narrador() -> None:
             continue
 
 
+# --------------------------------------------------------------------------- mandar mensagens e comandos
+
+def _novo_arquivo(prefixo: str, dados: dict) -> str:
+    caminho = _arq(f"{prefixo}-{time.time_ns():020d}-{os.getpid()}.json")
+    gravar_json(caminho, dados)
+    return caminho
+
+
+def arquivos(prefixo: str) -> list[str]:
+    return sorted(glob.glob(_arq(f"{prefixo}-*.json")))
+
+
 def falar(msg: dict) -> bool:
-    """msg = {"tipo": "fim"|"aviso"|..., "texto": "..."}. Respeita o modo. Devolve True se vai falar."""
-    m = modo()
-    if m == "desligada":
+    """msg = {"tipo": "fim"|"aviso", "texto", "app", "projeto", "conversa", "sessao"...}.
+
+    Toda mensagem vai para a lista; quem decide se fala na hora é o balãozinho, pelo sinal.
+    Devolve True se o sinal é verde (a resposta deve ser lida ao chegar)."""
+    if not (msg.get("texto") or "").strip():
         return False
-    if not config().get("ler_sem_fone", True):
-        try:
-            from win_input import fone_conectado
-            if not fone_conectado():
-                return False
-        except Exception:  # noqa: BLE001
-            pass
-    if m == "curta" and msg.get("tipo") == "fim" and msg.get("projeto"):
-        msg = dict(msg, texto=f"{msg['projeto']} terminou.")
-    if msg.get("conversa"):
-        _guardar_conversa(msg)
-    enfileirar(msg)
-    iniciar_narrador()
+    s = sinal()
+    _novo_arquivo("fila", {"criado": time.time(), "app": "claude", **msg})
+    abrir_balao()
+    return s == "verde"
+
+
+def anunciar(texto: str) -> None:
+    """Fala um aviso curto do próprio app, em qualquer sinal e sem entrar na lista (a pessoa pediu algo agora)."""
+    _novo_arquivo("fila", {"tipo": "info", "texto": texto, "criado": time.time()})
+    abrir_balao()
+
+
+def comando(nome: str, **dados) -> None:
+    _novo_arquivo("cmd", {"cmd": nome, "criado": time.time(), **dados})
+
+
+def _estado() -> dict:
+    """O que o balãozinho publicou por último; vazio se ele não está aberto."""
+    return (ler_json(_arq("estado.json")) or {}) if balao_aberto() else {}
+
+
+def esta_falando() -> bool:
+    """Está lendo, pausado no meio de uma leitura ou prestes a começar?"""
+    e = _estado()
+    if e.get("lendo"):
+        return True
+    # acabou de chegar e o balãozinho ainda não pegou: com o sinal verde, a leitura já vai começar
+    return bool(arquivos("fila")) and e.get("sinal", sinal()) == "verde"
+
+
+def esperando() -> int:
+    """Quantas mensagens ainda não foram ouvidas."""
+    return int(_estado().get("esperando", 0))
+
+
+def pausar_ou_continuar() -> bool:
+    """Play durante a leitura: pausa; de novo, continua de onde parou. Devolve True se vai ficar pausado."""
+    e = _estado()
+    vai_pausar = not e.get("pausado")
+    comando("pausar" if vai_pausar else "continuar", id=e.get("lendo"))
+    return vai_pausar
+
+
+def parar() -> None:
+    """Encerra a leitura atual. As outras mensagens continuam na lista, esperando o play."""
+    if balao_aberto():
+        comando("encerrar")
+
+
+def sinal_agora() -> str:
+    """O sinal que está valendo: com o microfone em uso, por exemplo, o verde vira amarelo sozinho."""
+    return _estado().get("sinal") or sinal()
+
+
+def play_e_para_ouvir() -> bool:
+    """Com o sinal amarelo escolhido pela pessoa, o play do fone lê a próxima mensagem que espera."""
+    return sinal() == "amarelo" and esperando() > 0
+
+
+def outro_som_tocando() -> bool:
+    return bool(_estado().get("som"))
+
+
+def lendo_resposta() -> bool:
+    """Está lendo uma resposta de verdade (e não um aviso curto do próprio app)?"""
+    e = _estado()
+    return bool(e.get("lendo")) and e.get("tipo") != "info"
+
+
+def lendo_aviso() -> bool:
+    """Está lendo um aviso do próprio app, como o texto para conferir?"""
+    e = _estado()
+    return bool(e.get("lendo")) and e.get("tipo") == "info"
+
+
+def calar_aviso() -> None:
+    """Cala só o aviso do próprio app ("Para conferir: ..."), sem mexer nas respostas que esperam."""
+    if balao_aberto():
+        comando("calar_aviso")
+
+
+def ouvir_proxima() -> bool:
+    """Lê a mensagem mais antiga que ainda não foi ouvida."""
+    if not esperando():
+        return False
+    comando("ouvir")
     return True
 
 
-def _guardar_conversa(msg: dict) -> None:
-    """Lembra de qual conversa veio o último aviso, para o "apertar para falar" responder nela."""
-    try:
-        os.makedirs(PASTA, exist_ok=True)
-        with open(ARQ_CONVERSA, "w", encoding="utf-8") as f:
-            json.dump({"conversa": msg["conversa"], "projeto": msg.get("projeto"), "quando": time.time()},
-                      f, ensure_ascii=False)
-    except OSError:
-        pass
+def repetir() -> bool:
+    """Lê de novo a última resposta (não os avisos do próprio app)."""
+    if not balao_aberto() and ler_json(_arq("ultima.json")) is None:
+        return False
+    comando("repetir")
+    abrir_balao()
+    return True
+
+
+def mostrar_balao() -> None:
+    comando("mostrar")
+    abrir_balao()
+
+
+# --------------------------------------------------------------------------- ditado e conversa de destino
+
+def marcar_ditado(ligado: bool) -> None:
+    """Enquanto a pessoa dita por este app, nenhuma resposta começa a falar por cima."""
+    if ligado:
+        gravar_json(_arq("ditando.json"), {"pid": os.getpid(), "quando": time.time()})
+    else:
+        apagar(_arq("ditando.json"))
+
+
+def ditando() -> bool:
+    d = ler_json(_arq("ditando.json"))
+    # se o app fechou no meio, o marcador que sobrou não vale (nem um muito antigo)
+    return bool(d) and app_aberto() and time.time() - d["quando"] < 1800
+
+
+def guardar_conversa(msg: dict) -> None:
+    """Lembra qual conversa do Claude foi OUVIDA por último, para o "apertar para falar" responder nela."""
+    if msg.get("conversa") and msg.get("app", "claude") == "claude":
+        try:
+            gravar_json(_arq("conversa.json"), {"conversa": msg["conversa"], "projeto": msg.get("projeto"),
+                                                "quando": time.time()})
+        except OSError:
+            pass
 
 
 def ultima_conversa(ate_minutos: float | None = None) -> str | None:
-    """Título da conversa que avisou por último, se foi há pouco tempo (prazo nas configurações; 0 = nunca)."""
+    """Título da última conversa ouvida, se foi há pouco tempo (prazo nas configurações; 0 = nunca)."""
     if ate_minutos is None:
-        ate_minutos = float(config().get("prazo_conversa", 5))
-    if ate_minutos <= 0:
-        return None
-    try:
-        with open(ARQ_CONVERSA, encoding="utf-8") as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return None
-    if time.time() - d.get("quando", 0) > ate_minutos * 60:
+        ate_minutos = float(config()["prazo_conversa"])
+    d = ler_json(_arq("conversa.json"))
+    if ate_minutos <= 0 or not d or time.time() - d.get("quando", 0) > ate_minutos * 60:
         return None
     return d.get("conversa")
 
 
 def esquecer_conversa() -> None:
-    try:
-        os.remove(ARQ_CONVERSA)
-    except OSError:
-        pass
-
-
-def anunciar(texto: str) -> None:
-    """Fala um aviso curto do próprio app, sem sinal sonoro, mesmo com a leitura desligada."""
-    enfileirar({"tipo": "info", "texto": texto})
-    iniciar_narrador()
-
-
-ARQ_PAUSA = os.path.join(PASTA, "pausa")
-
-
-def _pausado() -> bool:
-    return os.path.exists(ARQ_PAUSA)
-
-
-def pausar_ou_continuar() -> bool:
-    """Play durante a leitura: pausa; de novo, continua de onde parou. Devolve True se ficou pausado."""
-    if _pausado():
-        _tirar_pausa()
-        return False
-    os.makedirs(PASTA, exist_ok=True)
-    open(ARQ_PAUSA, "w").close()
-    return True
-
-
-def _tirar_pausa() -> None:
-    try:
-        os.remove(ARQ_PAUSA)
-    except OSError:
-        pass
-
-
-def parar() -> None:
-    _tirar_pausa()
-    _limpar_fila()
-    if _narrador_aberto():
-        os.makedirs(PASTA, exist_ok=True)
-        open(ARQ_PARAR, "w").close()
-
-
-def repetir() -> bool:
-    try:
-        with open(ARQ_ULTIMA, encoding="utf-8") as f:
-            msg = json.load(f)
-    except (OSError, ValueError):
-        return False
-    enfileirar(msg)
-    iniciar_narrador()
-    return True
-
-
-# --------------------------------------------------------------------------- o narrador
-
-def _pediu_parar() -> bool:
-    try:
-        quando = os.stat(ARQ_PARAR).st_mtime_ns
-        os.remove(ARQ_PARAR)
-    except OSError:
-        return False
-    # descarta só o que já estava na fila; um aviso pedido logo depois de "parar" continua
-    for p in _fila():
-        try:
-            if int(os.path.basename(p).split("-")[1]) <= quando:
-                os.remove(p)
-        except (OSError, ValueError, IndexError):
-            pass
-    return True
-
-
-class _Vozes:
-    """Guarda a voz escolhida; se a escolha muda no meio do caminho, troca na próxima mensagem."""
-
-    def __init__(self) -> None:
-        self._chave, self._voz, self._reserva = None, None, None
-
-    def reserva(self):
-        if self._reserva is None:
-            import vozes
-            self._reserva = vozes.criar("windows:Maria", config()["velocidade"])
-        return self._reserva
-
-    def atual(self):
-        import vozes
-        c = config()
-        chave = (c["voz"], c["velocidade"])
-        if chave != self._chave:
-            self._chave, self._voz = chave, vozes.criar(c["voz"], c["velocidade"], PASTA)
-        return self._voz
-
-    def falar(self, texto: str) -> None:
-        try:
-            self.atual().falar(texto, _pediu_parar, _pausado)
-        except Exception:  # noqa: BLE001 — sem internet, voz não instalada...: usa a voz do Windows
-            self._chave = None
-            if not _pediu_parar():
-                self.reserva().falar(texto, _pediu_parar, _pausado)
-
-
-def _limpar_audios() -> None:
-    for p in glob.glob(os.path.join(PASTA, "voz-*.mp3")):
-        try:
-            os.remove(p)
-        except OSError:
-            pass
-
-
-def _atender_fila(voz: _Vozes) -> None:
-    import sons
-    ocioso_desde = time.monotonic()
-    while time.monotonic() - ocioso_desde < 2.0:
-        if _pediu_parar():
-            continue
-        itens = _fila()
-        if not itens:
-            time.sleep(0.15)
-            continue
-        try:
-            with open(itens[0], encoding="utf-8") as f:
-                msg = json.load(f)
-        except (OSError, ValueError):
-            msg = None
-        try:
-            os.remove(itens[0])
-        except OSError:
-            pass
-        if not msg or not msg.get("texto"):
-            continue
-        with open(ARQ_ULTIMA, "w", encoding="utf-8") as f:
-            json.dump(msg, f, ensure_ascii=False)
-        if msg.get("tipo") in sons.NOTAS:
-            # o sinal toca ao mesmo tempo em que a voz já começa a preparar o 1º trecho
-            threading.Thread(target=sons.tocar, args=(msg["tipo"],), daemon=True).start()
-        if not _pediu_parar():
-            _tirar_pausa()  # uma pausa esquecida de antes não segura a resposta nova
-            open(ARQ_FALANDO, "w").close()
-            try:
-                voz.falar(msg["texto"])
-            finally:
-                try:
-                    os.remove(ARQ_FALANDO)
-                except OSError:
-                    pass
-        ocioso_desde = time.monotonic()
-
-
-def main() -> int:
-    os.makedirs(PASTA, exist_ok=True)
-    sp = None
-    _limpar_audios()
-    while True:
-        _k32.CreateMutexW.restype = ctypes.c_void_p
-        h = _k32.CreateMutexW(None, True, MUTEX)
-        if not h or ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS: já tem narrador
-            if h:
-                _k32.CloseHandle(ctypes.c_void_p(h))
-            return 0
-        try:
-            sp = sp or _Vozes()
-            _atender_fila(sp)
-            _limpar_audios()
-        finally:
-            _k32.ReleaseMutex(ctypes.c_void_p(h))
-            _k32.CloseHandle(ctypes.c_void_p(h))
-        if not _fila():  # chegou algo enquanto fechava? então continua
-            return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    apagar(_arq("conversa.json"))

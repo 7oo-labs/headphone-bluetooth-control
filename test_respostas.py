@@ -1,9 +1,11 @@
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 
-from respostas import limpar_para_fala, mensagem_do_gancho, nome_do_projeto, ultima_resposta_do_transcript
+import respostas
+from respostas import limpar_para_fala, mensagem_do_antigravity, mensagem_do_codex, mensagem_do_gancho, nome_do_projeto, ultima_resposta_do_transcript
 from sons import gerar_wav
 
 
@@ -37,7 +39,8 @@ class Gancho(unittest.TestCase):
     def test_stop_com_texto(self):
         m = mensagem_do_gancho({"hook_event_name": "Stop", "cwd": r"C:\p\meu_app", "last_assistant_message": "Pronto!"})
         self.assertEqual({"tipo": "fim", "projeto": "meu app", "texto": "meu app terminou. Pronto!",
-                          "conversa": None, "sessao": None}, m)
+                          "conversa": None, "sessao": None, "app": "claude",
+                          "destino": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""}, m)
 
     def test_resposta_longa_e_lida_inteira_com_aviso_de_tempo(self):
         longa = "Esta é uma frase com várias palavras. " * 200  # ~1400 palavras ≈ 9 min
@@ -111,6 +114,50 @@ class Sons(unittest.TestCase):
     def test_wav_valido(self):
         for nome in ("fim", "aviso", "ouvindo", "enviado"):
             self.assertTrue(gerar_wav(nome).startswith(b"RIFF"))
+
+
+class OutrosAgentes(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.antes = respostas.PASTA_CODEX, respostas.PASTA_ANTIGRAVITY
+        respostas.PASTA_CODEX = respostas.PASTA_ANTIGRAVITY = self.d
+        for banco, sql in (("state_5.sqlite", ["create table threads(id, name, thread_source, archived)",
+                                               "insert into threads values('t1','Revisão','user',0),('t2',null,'subagent',0)"]),
+                           ("conversation_summaries.db", ["create table conversation_summaries(conversation_id, title, nesting_depth)",
+                                                          "insert into conversation_summaries values('c1','Tela nova',0),('c2',null,1)"])):
+            con = sqlite3.connect(os.path.join(self.d, banco))
+            for x in sql:
+                con.execute(x)
+            con.commit()
+            con.close()
+
+    def tearDown(self):
+        respostas.PASTA_CODEX, respostas.PASTA_ANTIGRAVITY = self.antes
+
+    def test_codex(self):
+        base = {"hook_event_name": "Stop", "session_id": "t1", "turn_id": "9", "cwd": r"C:\p\meu-app", "last_assistant_message": "Feito."}
+        m = mensagem_do_codex(base)
+        self.assertEqual(("codex", "Revisão", "t1", "9", "Codex terminou, em meu app. Feito."),
+                         (m["app"], m["conversa"], m["sessao"], m["turno"], m["texto"]))
+        self.assertIsNone(mensagem_do_codex({**base, "session_id": "t2"}))
+        self.assertIsNone(mensagem_do_codex({**base, "hook_event_name": "SubagentStop"}))
+        self.assertEqual("Codex terminou, em meu app.", mensagem_do_codex({**base, "last_assistant_message": None})["texto"])
+
+    def test_antigravity(self):
+        base = {"hookEventName": "Stop", "conversationId": "c1", "fullyIdle": True, "terminationReason": "NO_TOOL_CALL",
+                "executionNum": 0, "workspacePaths": [r"C:\p\loja"], "finalModelOutput": "Pronto."}
+        m = mensagem_do_antigravity(base)
+        self.assertEqual(("Tela nova", "0", "Antigravity terminou, em loja. Pronto."), (m["conversa"], m["turno"], m["texto"]))
+        for k, v in (("fullyIdle", False), ("terminationReason", "USER_CANCELED"), ("rootConversationId", "outra"), ("conversationId", "c2")):
+            self.assertIsNone(mensagem_do_antigravity({**base, k: v}), k)
+
+    def test_antigravity_le_do_arquivo_completo(self):
+        linhas = [{"type": "USER_INPUT", "content": "oi"}, {"type": "PLANNER_RESPONSE", "content": "vou ver", "tool_calls": [1]},
+                  {"type": "PLANNER_RESPONSE", "content": "Resposta final."}]
+        with open(os.path.join(self.d, "transcript_full.jsonl"), "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(x) for x in linhas))
+        m = mensagem_do_antigravity({"conversationId": "c1", "transcriptPath": os.path.join(self.d, "transcript.jsonl")})
+        self.assertTrue(m["texto"].endswith("Resposta final."))
 
 
 if __name__ == "__main__":
