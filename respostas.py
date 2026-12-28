@@ -25,9 +25,14 @@ def frase_de_fim(app: str, projeto: str) -> str:
     return f"{nome} terminou." if projeto in ("", "O agente") else f"{nome} terminou, em {projeto}."
 
 
+def configurar(cfg: dict) -> None:
+    global AVISAR_DURACAO_ACIMA
+    AVISAR_DURACAO_ACIMA = cfg.get("duracao_longa_seg", AVISAR_DURACAO_ACIMA)
+
+
 def aviso_de_duracao(texto: str, velocidade: float = 1.0) -> str:
     segundos = len(texto.split()) / (PALAVRAS_POR_MINUTO * max(velocidade, 0.1)) * 60
-    if segundos < AVISAR_DURACAO_ACIMA:
+    if AVISAR_DURACAO_ACIMA < 0 or segundos < AVISAR_DURACAO_ACIMA:
         return ""
     minutos = round(segundos / 60)
     return "Resposta longa, cerca de um minuto." if minutos <= 1 else f"Resposta longa, cerca de {minutos} minutos."
@@ -188,7 +193,7 @@ def mensagem_do_gancho(dados: dict, limite: int = LIMITE_PADRAO, tentativas: int
         resposta = limpar_para_fala(bruto, limite)
         partes = [f"{projeto} terminou.", aviso_de_duracao(resposta, velocidade), resposta]
         texto = " ".join(p for p in partes if p)
-        return {"tipo": "fim", "texto": texto, **origem}
+        return {"tipo": "fim", "texto": texto, "original": bruto.strip(), **origem}
 
     return None
 
@@ -217,7 +222,8 @@ def _fim(app: str, projeto: str, conversa: str, sessao: str, turno: str, bruto: 
     resposta = limpar_para_fala(bruto)
     partes = [frase_de_fim(app, projeto), aviso_de_duracao(resposta, velocidade), resposta]
     return {"tipo": "fim", "app": app, "projeto": projeto, "conversa": conversa or "", "sessao": sessao,
-            "turno": turno, "marca": marca_de(resposta), "texto": " ".join(p for p in partes if p)}
+            "turno": turno, "marca": marca_de(resposta), "texto": " ".join(p for p in partes if p),
+            "original": bruto.strip()}
 
 
 def marca_de(resposta: str) -> str:

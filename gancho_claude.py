@@ -4,7 +4,7 @@
   gancho_claude.py --app codex          Codex
   gancho_claude.py --app antigravity    Antigravity
 
-O agente manda um JSON pela entrada padrão. O script só monta a frase, põe na fila do balãozinho (fala.py)
+O agente manda um JSON pela entrada padrão. O script só monta a frase, põe na fila do painel (fala.py)
 e sai na hora: nunca atrasa o agente. A configuração de cada um está no README.
 """
 from __future__ import annotations
@@ -18,6 +18,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import fala  # noqa: E402
+import respostas  # noqa: E402
 from respostas import mensagem_do_antigravity, mensagem_do_codex, mensagem_do_gancho  # noqa: E402
 
 LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "gancho.log")
@@ -47,7 +48,9 @@ def main() -> int:
         else:
             bruto = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
         dados = json.loads(bruto or "{}")
-        msg = LEITORES[app](dados, velocidade=fala.config()["velocidade"])
+        cfg = fala.config()
+        respostas.configurar(cfg)
+        msg = LEITORES[app](dados, velocidade=cfg["velocidade"])
         evento = dados.get("hook_event_name") or dados.get("hookEventName") or dados.get("type")
         info = f"{app} {evento} {dados.get('notification_type') or ''} campos={sorted(dados)}"
         if not fala.programa_ligado(app):

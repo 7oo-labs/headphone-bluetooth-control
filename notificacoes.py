@@ -1,4 +1,4 @@
-"""Lê as notificações que os outros programas mandam ao Windows e as põe na lista do balãozinho.
+"""Lê as notificações que os outros programas mandam ao Windows e as põe na lista do painel.
 
 O Windows guarda as notificações num banco SQLite do próprio usuário. Aqui ele é aberto SÓ PARA LEITURA: nada é
 apagado nem marcado como visto. A porta oficial (UserNotificationListener) pede permissão à pessoa e, ao que parece,
@@ -132,7 +132,8 @@ def _do_antigravity(textos: list[str], velocidade: float, esperar=time.sleep) ->
     corpo = textos[-1] if textos else ""
     achou = re.match(r"(?i)agent finished:\s*(.+)$", corpo, re.S)
     if not achou:  # pedido de permissão ou outro aviso: lê como veio
-        return {"tipo": "aviso", "app": "antigravity", "texto": "Antigravity: " + respostas.limpar_para_fala(corpo)} \
+        return {"tipo": "aviso", "app": "antigravity", "original": corpo,
+                "texto": "Antigravity: " + respostas.limpar_para_fala(corpo)} \
             if corpo else None
     titulo = achou.group(1).strip()
     msg = respostas.fim_do_antigravity_pelo_titulo(titulo, velocidade)
@@ -163,10 +164,11 @@ def mensagem(id_programa: str, conteudo: str | bytes, velocidade: float = 1.0, e
     else:
         nome = nome_de(id_programa, site)
         titulo = textos[0] if len(textos) > 1 else ""
-        corpo = respostas.limpar_para_fala("\n".join(textos[1:]) or textos[0])
+        bruto = "\n".join(textos[1:]) or textos[0]
+        corpo = respostas.limpar_para_fala(bruto)
         partes = [nome] + ([respostas.limpar_para_fala(titulo)] if titulo and titulo.lower() != nome.lower() else [])
         msg = {"tipo": "notificacao", "app": chave_de(id_programa, site), "nome": nome,
-               "conversa": titulo or "notificação", "texto": ", ".join(p.rstrip(".") for p in partes) + ". " + corpo}
+               "conversa": titulo or "notificação", "original": bruto, "texto": ", ".join(p.rstrip(".") for p in partes) + ". " + corpo}
     return {**msg, "origem": "notificacao"} if msg else None
 
 
@@ -302,6 +304,8 @@ class Leitor:
         if marca in self._recentes and chave not in IAS:
             return
         self._recentes[marca] = agora
-        msg = mensagem(id_, conteudo, fala.config()["velocidade"], self.esperar)
+        cfg = fala.config()
+        respostas.configurar(cfg)
+        msg = mensagem(id_, conteudo, cfg["velocidade"], self.esperar)
         if msg:
             self.entregar(msg)

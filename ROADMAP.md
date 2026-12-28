@@ -60,12 +60,15 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 - [~] **5. Ouvir a resposta sem olhar a tela**:
   - [x] Claude Code: ganchos `Stop` / `Notification` → `gancho_claude.py` → narrador (`fala.py`) fala no fone,
     com o nome do projeto, sinal sonoro suave, fila, "parar" (toque no play) e "repetir". *Confirmado no fone.*
-  - [x] **balãozinho de respostas** (`balao.py`): uma linha por mensagem, com play/pausa, linha do tempo, "Abrir"
-    (vai até a conversa) e limpar; semáforo verde/amarelo/vermelho; espera sozinho com o microfone em uso ou
-    outro som tocando; lugar e tempo de guardar configuráveis;
+  - [x] **painel de mensagens** (`balao.py`): uma linha por mensagem, com play/pausa, linha do tempo, ir para a
+    conversa e limpar; sinal verde/amarelo/vermelho; espera sozinho com o microfone em uso ou outro som tocando;
+  - [x] painel com rolagem, velocidade, leitura em sequência, ponto onde parou e quatro aparências (completa, reduzida,
+    básica e texto), com temas, cor de destaque e tamanho das letras;
+  - [x] tela **Texto**: a resposta por escrito, ouvir a seleção, trocar voz e velocidade, sempre no topo, abrir no editor;
+  - [x] tela **Mensagens**: tudo o que está guardado, com busca e filtros; todos os tempos configuráveis;
   - [~] Codex e Antigravity: lidos pelos avisos do Windows (`notificacoes.py`) e, como segundo caminho, pelo gancho
     `Stop` (`gancho_claude.py --app ...`), sem mexer no `notify` do Codex. Falta confirmar no uso real;
-  - [ ] balãozinho em outro formato: um botão flutuante pequeno, com poucos comandos (como o Wispr Flow);
+  - [ ] painel em outro formato: um botão flutuante pequeno, com poucos comandos (como o Wispr Flow);
   - [~] **leitor geral de notificações**: avisos de outros programas e de cada site do navegador, com uma chave para
     cada um em Configurações → Programas (desligados até a pessoa ligar). Falta testar no uso real;
   - [ ] avisos: regra por pessoa ou grupo, e trocar o banco do Windows pela porta oficial quando houver instalador;
@@ -76,13 +79,14 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
   - [x] vozes offline: lista automática de todas as vozes do Windows instaladas (inclui as do Narrador, ex. Daniel);
   - [x] vozes online: até 3 trechos gerados em paralelo e próximo áudio aberto antes, contra pausas;
   - [ ] voz natural local (ex. Piper), para quem não quer enviar o texto à internet;
-  - [ ] tudo isso nas configurações da tela (etapa 3), não só em arquivo.
+  - [x] tudo isso nas configurações da tela, não só em arquivo.
 - [~] **6. Em segundo plano**: [x] iniciar com o Windows, minimizado (`iniciar_com_windows.py`);
       [x] uma cópia só (abrir de novo traz a janela); [x] ícone perto do relógio, com menu (pausar, leitura,
       calar, configurações, encerrar); [x] fechar no X pergunta: esconder ou encerrar (as respostas ainda chegam);
       [x] atalhos de teclado globais (Ctrl+Alt+F/S/L/R/A).
   - [x] perceber o microfone em uso (chamada, modo de voz ao vivo) e esperar o play. *Falta confirmar no modo ao vivo;*
-  - [~] **semana de teste da versão com o balãozinho**: 22 a 29/12/2026. Anotar o que falhar e conferir o que falta
+  - [x] uso leve: vazamento de memória corrigido e telas mais rápidas de abrir;
+  - [~] **semana de teste do painel novo**: 28/12/2026 a 04/01/2027. Anotar o que falhar e conferir o que falta
         provar no [PLANO-TELINHA.md](PLANO-TELINHA.md);
   - [ ] **lançar o instalador**, se a semana de teste der certo:
     - instalar sem precisar ter o Python nem abrir janela de comandos, com atalho e opção de abrir com o Windows;
@@ -105,6 +109,8 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
 
 ## Nome do projeto
 
-O nome atual fala em "fone Bluetooth", mas o projeto já vai além: funciona sem fone (teclado, controle de jogo),
-conversa com IA e pode virar um leitor de tela. Vale escolher um nome mais amplo antes de divulgar. O GitHub
-redireciona o endereço antigo depois de renomear.
+O nome atual fala em "fone Bluetooth", mas o projeto virou uma **central de mensagens das IAs**: junta, lê em voz alta,
+mostra o texto e deixa responder falando, com ou sem fone. Escolher o nome novo é a primeira tarefa da próxima
+atualização, antes do instalador. O GitHub redireciona o endereço antigo depois de renomear.
+
+Ideias para avaliar (falta conferir se estão livres): **Recado**, **Ouvidoria**, **Vez & Voz**, **Fala, IA**.

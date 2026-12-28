@@ -99,6 +99,14 @@ def catalogo() -> list[tuple[str, str, str]]:
     return offline + [v for v in CATALOGO if v[0].startswith("edge:")]
 
 
+def no_catalogo(voz: str, lista: list | None = None) -> str:
+    """O id completo de uma voz do Windows guardada só pelo nome ("windows:Maria"), para a tela marcar a certa."""
+    lista = catalogo() if lista is None else lista
+    if voz.startswith("edge:") or any(v == voz for v, *_ in lista):
+        return voz
+    return next((v for v, n, _ in lista if not v.startswith("edge:") and n == nome_da_voz(voz)), voz)
+
+
 def dividir_rapido(texto: str) -> list[str]:
     """Para a voz online: o 1º pedaço é só a 1ª frase (fica pronto em ~1 s), o 2º é curto, depois médios.
     Pedaços pequenos começam a tocar antes; os seguintes são preparados enquanto os primeiros tocam."""

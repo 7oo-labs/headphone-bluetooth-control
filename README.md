@@ -1,13 +1,13 @@
 # Headphone Bluetooth Control
 
-Use os botões do seu fone de ouvido (Bluetooth ou com fio) para comandar o computador e conversar com assistentes
-de IA, sem precisar olhar para a tela.
+Ouça as respostas das suas IAs (Claude, Codex, Antigravity), acompanhe todas as mensagens num lugar só e responda
+falando, pelos botões do fone de ouvido, pelo teclado ou pelo mouse. Funciona com ou sem fone.
 
 Cada fone manda comandos diferentes, e o app **aprende** o que o seu sabe fazer: um toque, dois, segurar, volume.
 Depois você decide o que cada gesto faz: falar um texto, abrir um programa, apertar um atalho, avisar um agente de IA.
 
-> **Estágio atual:** prova de conceito para Windows. Veja o [ROADMAP.md](ROADMAP.md) para os próximos passos
-> (visual acessível, "apertar para falar" com a IA, ouvir as respostas no fone).
+> **Estágio atual:** em teste no dia a dia, para Windows 11. Ainda não há instalador. Veja o
+> [ROADMAP.md](ROADMAP.md) para os próximos passos.
 
 Feito em Python 3.13 + Tkinter. Roda com o Smart App Control do Windows ligado. Única dependência externa: `comtypes`.
 Licença [MIT](LICENSE).
@@ -52,13 +52,19 @@ python -m unittest discover -p "test_*.py"
 | `input_service.py` | **Serviço de escuta** em processo separado. Com o Tkinter no mesmo processo, o Windows não chama o gancho de teclado. |
 | `app.py` | Interface (Tkinter), ações, log e perfil. |
 | `respostas.py` | Transforma a resposta da IA em texto para ouvir (tira código, links, tabelas). Portátil. |
-| `fala.py` | Porta de entrada da leitura: manda mensagens e comandos ao balãozinho e guarda as configurações. |
-| `balao.py` | **Balãozinho de respostas**: uma linha por mensagem, semáforo, linha do tempo. Abre e fecha sozinho. |
+| `fala.py` | Porta de entrada da leitura: manda mensagens e comandos ao painel e guarda as configurações. |
+| `balao.py` | **O painel**: a lista de mensagens, em quatro aparências. Também é o processo que fala e que abre as janelas. |
 | `mensagens.py` | As regras da lista: quem fala agora, quem espera, o que sai. Sem tela e sem som. |
+| `historico.py` | Guarda as mensagens neste computador (SQLite) pelo tempo que você escolher. |
+| `visual.py` | O padrão visual: temas, cores, ícones, botões, barras e janelas. Todas as telas usam. |
+| `telas.py` | Abre, atualiza e fecha as janelas do painel. |
+| `janela_mensagens.py` | A tela **Mensagens**: tudo o que está guardado, com busca e filtros. |
+| `janela_texto.py` | A tela **Texto**: a resposta por escrito, com leitura do trecho escolhido. |
+| `configuracoes.py` | A tela **Configurações**. |
 | `tocador.py` | Junta os pedaços de voz numa linha do tempo só: pausar, continuar e pular. |
-| `som_em_uso.py` | Percebe microfone em uso e outro programa tocando som. Não grava nada. |
+| `som_em_uso.py` | Percebe microfone em uso e outro programa tocando som. Não grava áudio nenhum. |
 | `janela_sem_foco.py` | Janela por cima de tudo que não rouba o foco. |
-| `abrir_conversa.py` | O botão "Abrir": leva até a conversa no Claude, no Codex ou no Antigravity. |
+| `abrir_conversa.py` | O botão "Ir para a conversa": leva até a conversa no Claude, no Codex ou no Antigravity. |
 | `notificacoes.py` | Lê os avisos que os programas mandam ao Windows (Codex, Antigravity e os que você ligar). |
 | `sons.py` | Sinais sonoros baixinhos, gerados na hora. |
 | `vozes.py` | As vozes (Windows e vozes naturais) e a velocidade. |
@@ -72,23 +78,22 @@ python -m unittest discover -p "test_*.py"
 
 ## Uso do dia a dia
 
-- **Janela simples**: mostra se o app está ativo, a cor do sinal e em qual saída o som está indo.
-  Os detalhes técnicos (eventos, gestos, perfil) ficam em "Mostrar detalhes técnicos".
-- **Ícone perto do relógio**: tem a cor do sinal. Clique abre a janela; o botão direito tem Pausar, as três cores,
-  Ver as respostas, Calar a leitura, Configurações e Encerrar.
-- **Fechar no X**: pergunta se esconde perto do relógio (continua funcionando) ou encerra os botões e o
-  ditado. As respostas ainda chegam no balãozinho; para não ouvir nada, deixe o sinal no vermelho. A escolha pode ser lembrada; dá para mudar nas Configurações.
-- **Pausar tudo**: o fone volta a ser só play/pausa, até você retomar. A leitura em curso para.
+- **Janela principal**: mostra se os botões do fone estão ativos, o sinal e em qual saída o som está indo. Leva às
+  **Mensagens** e às **Configurações**. Eventos, gestos e perfil do fone ficam em "Detalhes técnicos".
+- **Ícone perto do relógio**: tem a cor do sinal. Clique abre a janela; o botão direito abre o menu.
+- **Fechar no X**: pergunta se esconde perto do relógio (continua funcionando) ou encerra os botões e o ditado.
+  As respostas ainda chegam no painel; para não ouvir nada, escolha **Silenciar**. A escolha pode ser lembrada.
+- **Pausar**: o fone volta a ser só play/pausa, até você ativar de novo.
 - **Durante a leitura**: um toque no play pausa; outro toque continua de onde parou. Próxima ou anterior
-  encerram a leitura (aí o play já começa um comando novo).
+  param a leitura (aí o play já começa um comando novo).
 
 | Atalho | O que faz |
 |---|---|
 | Ctrl+Alt+F | Falar com o Claude (liga o ditado; de novo, envia) |
-| Ctrl+Alt+S | Calar a leitura |
-| Ctrl+Alt+L | Trocar o sinal: verde, amarelo, vermelho |
+| Ctrl+Alt+S | Parar a leitura |
+| Ctrl+Alt+L | Trocar o sinal: Falar, Esperar, Silenciar |
 | Ctrl+Alt+R | Repetir a última resposta |
-| Ctrl+Alt+A | Ativar/pausar o app |
+| Ctrl+Alt+A | Ativar ou pausar os botões do fone |
 
 ## Falar com a IA pelo fone (apertar para falar)
 
@@ -120,30 +125,55 @@ Quando o Claude Code termina uma resposta, você ouve um sinal suave, o nome do 
 código, links e tabelas). Quando ele pede permissão, toca outro sinal
 e avisa qual projeto está esperando. Não precisa de foco na janela nem do app aberto.
 
-### O balãozinho
+### O painel
 
-Um balãozinho sobe perto do relógio, com **uma linha para cada resposta** e o nome de onde ela veio. Ele fica por
-cima de tudo e não tira o foco de onde você está digitando ou ditando.
+O painel aparece perto do relógio, com **uma linha para cada mensagem** e o nome de onde ela veio. Ele fica por cima
+de tudo e não tira o foco de onde você está digitando ou ditando.
 
 - **Play / pausa** em cada linha. Dá para ouvir outra e voltar: a leitura continua de onde parou.
 - **Linha do tempo:** clique num ponto para pular até ele.
-- **Abrir:** vai até a conversa. Se não achar a conversa, abre só o programa e avisa.
-- **X** tira a linha; **Limpar** tira as já ouvidas (ou todas, se nenhuma foi ouvida).
-- As ouvidas saem sozinhas depois de 5 minutos. As não ouvidas ficam até 24 horas, só neste computador.
-- Sem ninguém mexer, ele encolhe para "3 esperando ▶". Arraste pela parte de cima para mudar de lugar.
+- **Parou no meio?** A mensagem fica marcada no ponto onde parou, até você tirar ou ouvir o resto.
+- **Velocidade:** − e + no rodapé, valem na hora.
+- **Em sequência** (no sinal Falar): ligado, ao terminar uma mensagem começa a próxima. **Ouvir N** toca todas as que esperam.
+- **Rolagem:** quando há mais mensagens do que cabem, a lista rola com a roda do mouse ou pela barra.
+- **Ler o texto**, **ir para a conversa** e **tirar da lista** em cada linha.
+- Sem ninguém mexer, ele encolhe para um botão pequeno. Arraste pela parte de cima para mudar de lugar.
 
-**O semáforo** (clique nele para trocar):
+**Quatro aparências** (Configurações → Aparência): **Completa**, **Reduzida** (cabem mais mensagens), **Básica** (uma
+faixa só) e **Texto** (só letras, como um prompt de comando). Há também três temas (escuro, claro e alto contraste),
+cor de destaque, tamanho das letras e quantas mensagens aparecem.
 
-| Cor | Quando chega uma resposta |
+**O sinal** (clique nele para trocar):
+
+| Sinal | Quando chega uma mensagem |
 |---|---|
-| Verde | Fala na hora, uma de cada vez |
-| Amarelo | O balãozinho aparece e espera o seu play |
-| Vermelho | Não fala nem aparece; fica guardada |
+| Verde: **Falar** | Lê na hora, uma de cada vez |
+| Amarelo: **Esperar** | O painel aparece e espera o seu play |
+| Vermelho: **Silenciar** | Não fala nem aparece; fica guardada |
 
 No verde, ele **espera sozinho** enquanto o microfone está em uso (chamada, ditado) ou outro programa toca som, e
 só fala quando você der play. As duas esperas podem ser desligadas nas Configurações.
 
 **Pelo fone:** com o amarelo escolhido e algo esperando, o play lê a próxima. Para ditar nessa hora, use Ctrl+Alt+F.
+
+### A tela Texto
+
+Mostra a resposta inteira por escrito e destaca o trecho que está sendo lido. Dá para copiar, **ouvir só o que você
+selecionou**, ouvir de um ponto em diante, trocar a voz, a velocidade e o tamanho das letras, e deixar a janela sempre
+no topo. **Abrir no editor** usa o Bloco de Notas ou outro programa que você escolher. Em Configurações → Texto da
+resposta, dá para abrir direto no editor.
+
+### A tela Mensagens
+
+Todas as mensagens guardadas, inclusive as já ouvidas, com busca, filtros, texto, play e excluir (com Desfazer).
+
+### Tempos e o que fica guardado
+
+Em **Configurações → Tempos e histórico** você escolhe quando o painel encolhe e some, quando cada tipo de mensagem sai
+dele, as pausas da leitura e por quantos dias as mensagens ficam guardadas (padrão: 7; dá para não guardar).
+
+O histórico fica **só neste computador**, em `.fala/`, sem senha: quem usa a sua conta do Windows consegue ler. Avisos de
+outros programas não são guardados, a não ser que você ligue. "Apagar histórico" limpa tudo.
 
 Ações para o `mapeamento.txt`: `fala: ouvir`, `fala: repetir`, `fala: parar`, `fala: ligar` (verde),
 `fala: esperar` (amarelo), `fala: desligar` (vermelho), `fala: curta` (só avisa que terminou), `fala: completa`

@@ -109,6 +109,36 @@ class Tocador(unittest.TestCase):
         self.t.tocar(1, self.m, 0.0); self.espera(lambda: self.mci.toques)
         self.t.esquecer("m1"); self.espera(lambda: not os.listdir(self.pasta)); self.assertEqual(self.mci.abertos, {})
 
+    def test_mudar_a_velocidade_no_meio_segue_do_mesmo_ponto(self):
+        self.mci.PRESSA = 1; vel = [1.0]; self.t.voz_de = lambda m: ("windows:x", vel[0])
+        a = self.t.preparar(self.m); self.espera(lambda: all(a.arquivos)); self.t.tocar(1, self.m, 5.0); self.espera(lambda: self.mci.toques)
+        vel[0] = 1.5; self.t.mudar_voz(self.m); vel[0] = 2.0; self.t.mudar_voz(self.m)   # duas mudanças seguidas
+        self.espera(lambda: len(self.mci.toques) > 1); pedaco, desde = self.mci.toques[-1]
+        self.assertEqual(pedaco, 2); self.assertTrue(0.9 < desde < 1.9, desde); self.assertFalse(self.t.pausado)
+        b = self.t.preparar(self.m); self.assertEqual(b.velocidade, 2.0); self.espera(lambda: all(b.arquivos))
+        self.espera(lambda: len(os.listdir(self.pasta)) == self.n)   # os áudios antigos foram apagados
+
+    def test_mudar_a_voz_na_pausa_nao_toca(self):
+        voz = ["windows:x"]; self.t.voz_de = lambda m: (voz[0], 1.0); self.mci.PRESSA = 1
+        self.t.tocar(1, self.m, 0.0); self.espera(lambda: self.mci.toques); self.t.pausar(); time.sleep(0.1); n = len(self.mci.toques)
+        voz[0] = "windows:y"; self.t.mudar_voz(self.m); time.sleep(0.3); self.assertEqual(len(self.mci.toques), n)
+        self.t.continuar(); self.espera(lambda: len(self.mci.toques) > n)
+
+    def test_voz_nova_que_falha_nao_interrompe(self):
+        voz = ["windows:x"]; self.t.voz_de = lambda m: (voz[0], 1.0); self.mci.PRESSA = 4
+        a = self.t.preparar(self.m); self.espera(lambda: all(a.arquivos)); self.t.tocar(4, self.m, 0.0); self.espera(lambda: self.mci.toques)
+        voz_falsa.falha = "onecore"; voz[0] = "onecore:z"; self.t.mudar_voz(self.m); self.mci.PRESSA = 20
+        self.assertEqual(self.espera_evento()[:2], ("fim", 4))
+
+    def test_continuar_com_outra_velocidade_volta_no_mesmo_ponto_da_mensagem(self):
+        self.m.total = 100.0; self.t.tocar(1, self.m, 50.0); self.espera(lambda: self.mci.toques)
+        self.assertTrue(0.35 < self.mci.toques[0][0] / self.n < 0.6, self.mci.toques)
+
+    def test_o_mesmo_ponto_nao_depende_de_quais_audios_ficaram_prontos(self):
+        a = tocador.Audio("x", self.TEXTO, "windows:x", 1.0, self.pasta, trabalhadores=0)
+        antes = a.onde_fracao(0.5)[0]; a.duracoes[:3] = [0.5] * 3; self.assertEqual(a.onde_fracao(0.5)[0], antes)
+        self.assertEqual(a.onde_fracao(0.0), (0, 0.0)); self.assertEqual(a.onde_fracao(1.0)[0], self.n - 1)
+
     def test_trocar_de_mensagem_no_meio(self):
         self.mci.PRESSA = 1
         self.t.tocar(1, self.m, 0.0); self.espera(lambda: self.mci.toques)

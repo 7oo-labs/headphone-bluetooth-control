@@ -1,7 +1,7 @@
 """Vigia: a pessoa está usando o microfone (chamada, ditado, modo de voz)? Outro programa está tocando som?
 
 Só pergunta ao Windows quais programas estão com o microfone ou o som abertos, e o quanto o som está alto.
-Não grava, não escuta e não guarda nada. Roda numa thread própria do balãozinho, e só enquanto ele está aberto.
+Não grava, não escuta e não guarda nada. Roda numa thread própria do painel, e só enquanto ele está aberto.
 
 Rodar `python som_em_uso.py` mostra, por 20 segundos, o que ele percebe.
 """
@@ -18,6 +18,7 @@ VOLUME_MINIMO = 0.002     # abaixo disso é silêncio (muito programa deixa o so
 FIM_DO_SOM = 4.0          # segundos de silêncio até considerar que o outro som acabou (pausas entre falas)
 FIM_DO_MICROFONE = 1.0
 REFAZER = 5.0             # de quanto em quanto tempo procura aparelhos novos (fone que conectou)
+REFAZER_SOSSEGO = 10.0    # o mesmo, quando não há nada na lista
 IGNORAR_SOM = {"python.exe", "pythonw.exe"}   # os sinais sonoros deste próprio app
 IGNORAR_MICROFONE = {"voiceaccess.exe"}   # Acesso por voz do Windows: escuta o tempo todo
 
@@ -104,6 +105,8 @@ class Vigia:
         self.quem_som = ""
         self.erro = ""
         self.sossego = False      # nada na lista: olha com menos frequência
+        self.fim_som, self.fim_microfone = FIM_DO_SOM, FIM_DO_MICROFONE   # a pessoa pode mudar nas configurações
+        self._volume = None
         self._ignorar = {0, os.getpid()} | (ignorar_pids or set())   # 0 = sons do próprio Windows
         self._nomes: dict[int, str] = {}
         self._fim = threading.Event()
@@ -130,7 +133,7 @@ class Vigia:
         while not self._fim.is_set():
             agora = time.monotonic()
             try:
-                if agora - refeito > REFAZER or not gerentes:
+                if agora - refeito > (REFAZER_SOSSEGO if self.sossego else REFAZER) or not gerentes:
                     gerentes, refeito = self._gerentes(lista), agora
                     self._ver_fone()
                 mic, som = self._olhar(gerentes)
@@ -138,10 +141,10 @@ class Vigia:
             except Exception as ex:  # noqa: BLE001 — aparelho sumiu no meio (fone desconectou): refaz a lista
                 self.erro, gerentes, mic, som = str(ex), [], "", ""
             if mic:
-                mic_ate, self.quem_microfone = agora + FIM_DO_MICROFONE, mic
+                mic_ate, self.quem_microfone = agora + self.fim_microfone, mic
             seguidas = seguidas + 1 if som else 0
             if seguidas >= 2:  # um bipe curto não conta
-                som_ate, self.quem_som = agora + FIM_DO_SOM, som
+                som_ate, self.quem_som = agora + self.fim_som, som
             self.microfone, self.som = agora < mic_ate, agora < som_ate
             voltas += 1
             self.pronto = voltas >= 3
@@ -159,8 +162,9 @@ class Vigia:
 
     def _ver_fone(self) -> None:
         from win_input import VolumeMonitor
-        v = VolumeMonitor()
-        v.bind()
+        v = self._volume = self._volume or VolumeMonitor()
+        if v.device_id is None or v.default_id() != v.device_id:
+            v.bind()
         self.fone = v.is_headphone
 
     def _olhar(self, gerentes) -> tuple[str, str]:
@@ -176,7 +180,9 @@ class Vigia:
                 pid = c.GetProcessId()
                 if pid in self._ignorar:
                     continue
-                nome = self._nomes.setdefault(pid, _nome_do_programa(pid))
+                nome = self._nomes.get(pid)
+                if nome is None:
+                    nome = self._nomes[pid] = _nome_do_programa(pid)
                 if fluxo == 1:
                     if nome not in IGNORAR_MICROFONE:
                         mic = mic or nome

@@ -1,8 +1,8 @@
 """Porta de entrada da leitura em voz alta: qualquer programa manda uma mensagem ou um comando por aqui.
 
-- Quem quer falar chama falar({...}). A mensagem vira um arquivo em .fala/ e o balãozinho (balao.py) é
+- Quem quer falar chama falar({...}). A mensagem vira um arquivo em .fala/ e o painel (balao.py) é
   aberto em segundo plano, se ainda não estiver rodando (só existe um por vez). É ele quem mostra e fala.
-- Comandos (pausar, encerrar, repetir...) também são arquivos pequenos, lidos na ordem pelo balãozinho.
+- Comandos (pausar, encerrar, repetir...) também são arquivos pequenos, lidos na ordem pelo painel.
 - Sinal: "verde" (lê ao chegar), "amarelo" (mostra e espera o play) ou "vermelho" (guarda sem mostrar).
 
 Este arquivo não toca som nem desenha nada: por isso pode ser usado pelos ganchos sem atrasar os agentes.
@@ -22,10 +22,11 @@ PASTA = os.environ.get("HBC_PASTA") or os.path.join(AQUI, ".fala")  # HBC_PASTA:
 MUTEX = "Local\\HeadphoneBluetoothControl.Narrador" + (".teste" if os.environ.get("HBC_PASTA") else "")
 
 SINAIS = ("verde", "amarelo", "vermelho")
-NOMES_SINAIS = {"verde": "Falar", "amarelo": "Esperar", "vermelho": "Calado"}
+NOMES_SINAIS = {"verde": "Falar", "amarelo": "Esperar", "vermelho": "Silenciar"}
 CONFIG_PADRAO = {
     "voz": "windows:Maria",
     "voz_outros": "windows:Maria",   # Codex e Antigravity: sem internet até a pessoa escolher outra ("igual" = a mesma)
+    "voz_avisos": "windows:Maria",   # avisos de outros programas: só vozes que não usam a internet
     "velocidade": 1.0,
     "sinal": "verde",
     "conteudo": "completa",          # "completa" (lê a resposta) ou "curta" (só avisa que terminou)
@@ -33,7 +34,31 @@ CONFIG_PADRAO = {
     "esperar_som": True,             # outro programa tocando som: idem
     "ler_sem_fone": True,
     "programas": {},                 # quais programas entram na lista: {"codex": True, "Chrome|web.whatsapp.com": True}
-    "limpar_ouvidas_min": 5,         # tira da lista depois de ouvida (0 = na hora, -1 = só quando a pessoa limpar)
+    "sequencia": True,               # no verde, ao terminar uma mensagem começa a próxima que espera
+    # tempos (-1 = nunca / só quando a pessoa pedir)
+    "limpar_ouvidas_min": 5,         # tira do painel depois de ouvida (0 = na hora)
+    "limpar_paradas_min": -1,        # tira do painel a que parou no meio
+    "esperar_horas": 24,             # quanto tempo uma mensagem não ouvida espera no painel
+    "historico_dias": 7,             # quanto tempo a tela Mensagens guarda (0 = não guarda)
+    "historico_avisos": False,       # guardar também os avisos de outros programas (podem ser particulares)
+    "encolher_seg": 12,              # sem ninguém mexer, o painel encolhe
+    "sumir_seg": 6,                  # sem nada esperando, o painel some
+    "pausa_entre_seg": 0,            # silêncio entre uma mensagem e a próxima
+    "fim_som_seg": 4,                # silêncio até considerar que o outro som acabou
+    "fim_microfone_seg": 1,
+    "duracao_longa_seg": 60,         # avisa "Resposta longa" a partir daqui
+    # aparência
+    "aparencia": "completa",         # "completa", "reduzida", "basica" ou "texto"
+    "tema": "escuro",                # "escuro", "claro" ou "contraste"
+    "destaque": "amarelo",
+    "tamanho": 1.0,                  # tamanho das letras do painel
+    "linhas": 4,                     # quantas mensagens aparecem antes de a lista rolar
+    # janela com o texto da resposta
+    "texto_onde": "janela",          # "janela" (a do app) ou "editor"
+    "texto_letra": 14,
+    "texto_topo": True,
+    "texto_acompanhar": True,        # destaca o trecho que está sendo lido
+    "editor": "",                    # programa para abrir o texto (vazio = Bloco de Notas)
     "balao_lugar": "direita-baixo",  # ou direita-cima, esquerda-baixo, esquerda-cima, livre (arrastado)
     "balao_xy": None,
     "prazo_conversa": 5,
@@ -138,7 +163,7 @@ def definir_sinal(s: str) -> None:
         raise ValueError(f"sinal desconhecido: {s}")
     salvar_config(sinal=s)
     if balao_aberto():
-        comando("sinal")  # o balãozinho relê e se ajusta na hora
+        comando("sinal")  # o painel relê e se ajusta na hora
 
 
 def proximo_sinal() -> str:
@@ -163,7 +188,7 @@ def proxima_voz() -> str:
     return nova
 
 
-# --------------------------------------------------------------------------- o balãozinho está aberto?
+# --------------------------------------------------------------------------- o painel está aberto?
 
 def _mutex_existe(nome: str) -> bool:
     if _k32 is None:
@@ -214,7 +239,7 @@ def arquivos(prefixo: str) -> list[str]:
 def falar(msg: dict) -> bool:
     """msg = {"tipo": "fim"|"aviso", "texto", "app", "projeto", "conversa", "sessao"...}.
 
-    Toda mensagem vai para a lista; quem decide se fala na hora é o balãozinho, pelo sinal.
+    Toda mensagem vai para a lista; quem decide se fala na hora é o painel, pelo sinal.
     Devolve True se o sinal é verde (a resposta deve ser lida ao chegar)."""
     if not (msg.get("texto") or "").strip():
         return False
@@ -234,8 +259,25 @@ def comando(nome: str, **dados) -> None:
     _novo_arquivo("cmd", {"cmd": nome, "criado": time.time(), **dados})
 
 
+def chegaram() -> list[str]:
+    """Mensagens e comandos ainda não lidos, na ordem em que foram mandados."""
+    try:
+        nomes = [n for n in os.listdir(PASTA) if n.endswith(".json") and n.startswith(("fila-", "cmd-"))]
+    except OSError:
+        return []
+    return [_arq(n) for n in sorted(nomes, key=lambda n: n.split("-", 1)[1])]
+
+
+def abrir_tela(qual: str, **dados) -> None:
+    """Abre uma janela do app: "mensagens", "texto" ou "configuracoes". Quem desenha é o balao.py."""
+    if os.name == "nt":
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)  # deixa a janela de lá vir para a frente
+    comando("tela", qual=qual, **dados)
+    abrir_balao()
+
+
 def _estado() -> dict:
-    """O que o balãozinho publicou por último; vazio se ele não está aberto."""
+    """O que o painel publicou por último; vazio se ele não está aberto."""
     return (ler_json(_arq("estado.json")) or {}) if balao_aberto() else {}
 
 
@@ -244,7 +286,7 @@ def esta_falando() -> bool:
     e = _estado()
     if e.get("lendo"):
         return True
-    # acabou de chegar e o balãozinho ainda não pegou: com o sinal verde, a leitura já vai começar
+    # acabou de chegar e o painel ainda não pegou: com o sinal verde, a leitura já vai começar
     return bool(arquivos("fila")) and e.get("sinal", sinal()) == "verde"
 
 
@@ -335,6 +377,14 @@ def ditando() -> bool:
     d = ler_json(_arq("ditando.json"))
     # se o app fechou no meio, o marcador que sobrou não vale (nem um muito antigo)
     return bool(d) and app_aberto() and time.time() - d["quando"] < 1800
+
+
+def apagar_textos() -> None:
+    """As cópias que "Abrir no editor" cria."""
+    pasta = _arq("texto")
+    for nome in os.listdir(pasta) if os.path.isdir(pasta) else []:
+        if nome.endswith(".txt"):
+            apagar(os.path.join(pasta, nome))
 
 
 def guardar_conversa(msg: dict) -> None:

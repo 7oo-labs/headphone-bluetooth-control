@@ -11,6 +11,7 @@ Tudo roda numa thread própria com seu laço de mensagens; os eventos vão para 
 from __future__ import annotations
 
 import ctypes
+import functools
 import queue
 import threading
 from ctypes import wintypes as wt
@@ -481,6 +482,7 @@ class Voice:
 
 # --------------------------------------------------------------------------- Core Audio (volume)
 
+@functools.lru_cache(maxsize=1)  # criar estas classes de novo a cada consulta vazava ~100 KB por vez
 def _audio_interfaces():
     from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
 

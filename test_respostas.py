@@ -38,7 +38,7 @@ class Limpeza(unittest.TestCase):
 class Gancho(unittest.TestCase):
     def test_stop_com_texto(self):
         m = mensagem_do_gancho({"hook_event_name": "Stop", "cwd": r"C:\p\meu_app", "last_assistant_message": "Pronto!"})
-        self.assertEqual({"tipo": "fim", "projeto": "meu app", "texto": "meu app terminou. Pronto!",
+        self.assertEqual({"tipo": "fim", "projeto": "meu app", "texto": "meu app terminou. Pronto!", "original": "Pronto!",
                           "conversa": None, "sessao": None, "app": "claude",
                           "destino": os.environ.get("CLAUDE_CODE_HOST_SESSION_ID") or ""}, m)
 

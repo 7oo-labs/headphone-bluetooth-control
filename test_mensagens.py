@@ -1,4 +1,4 @@
-"""A caixa de mensagens do balãozinho, em silêncio: tocador e vigia de mentira, pasta temporária."""
+"""A caixa de mensagens do painel, em silêncio: tocador e vigia de mentira, pasta temporária."""
 
 import os
 import tempfile
@@ -8,6 +8,7 @@ import unittest
 os.environ["HBC_PASTA"] = os.environ.get("HBC_PASTA") or tempfile.mkdtemp(prefix="hbc-teste-")
 
 import fala  # noqa: E402
+import historico  # noqa: E402
 import mensagens  # noqa: E402
 
 
@@ -16,6 +17,7 @@ class TocadorFalso:
         self.pos = self.total = 0.0
         self.pausado = self.preparando = False
         self.tocadas, self._ev, self.ficha, self.esquecidas = [], [], 0, []
+        self.preparadas, self.trocas = [], []
 
     def estimar(self, m): return 10.0
     def tocar(self, ficha, m, pos):
@@ -26,6 +28,8 @@ class TocadorFalso:
     def parar(self): self.pausado = False
     def ir_para(self, s): self.pos = s
     def esquecer(self, id_): self.esquecidas.append(id_)
+    def preparar(self, m): self.preparadas.append(m.texto)
+    def mudar_voz(self, m): self.trocas.append(m.texto)
     def eventos(self):
         e, self._ev = self._ev, []
         return e
@@ -274,6 +278,141 @@ class Linhas(Base):
         self.c.executar("repetir"); self.assertEqual(self.lidas(), ["um", "um"])
 
 
+class Sequencia(Base):
+    """No verde, ao terminar uma mensagem começa a próxima — também quando a pessoa deu o play."""
+
+    def esperando(self, *textos):
+        fala.definir_sinal("amarelo"); self.anda(2)
+        for t in textos: self.manda(t)
+        self.anda(); fala.definir_sinal("verde"); self.anda(2); self.assertEqual(self.lidas(), [])
+
+    def acaba(self): self.t.terminou(); self.anda()
+
+    def test_play_em_uma_segue_para_as_outras(self):
+        self.esperando("um", "dois", "tres")
+        self.c.play(self.c.msgs[1].id); self.anda(); self.acaba(); self.acaba(); self.acaba(); self.acaba()
+        self.assertEqual(self.lidas(), ["dois", "tres", "um"])  # primeiro as de baixo, depois as que ficaram para trás
+
+    def test_desligada_le_uma_por_vez(self):
+        fala.salvar_config(sequencia=False); self.esperando("um", "dois")
+        self.c.play(self.c.msgs[0].id); self.anda(); self.acaba(); self.anda(9); self.assertEqual(self.lidas(), ["um"])
+        self.manda("tres"); self.anda(); self.assertEqual(self.lidas(), ["um", "tres"])  # a que chega sem nada tocando fala
+        self.manda("quatro"); self.anda(); self.acaba(); self.anda(9); self.assertEqual(self.lidas(), ["um", "tres"])
+
+    def test_amarelo_continua_um_play_por_mensagem_e_tocar_todas_le_tudo(self):
+        fala.definir_sinal("amarelo"); self.anda(2)
+        for t in ("um", "dois", "tres"): self.manda(t)
+        self.anda(); self.c.play(self.c.msgs[0].id); self.anda(); self.acaba(); self.anda(9); self.assertEqual(self.lidas(), ["um"])
+        self.c.executar("todas"); self.anda(); self.acaba(); self.acaba(); self.assertEqual(self.lidas(), ["um", "dois", "tres"])
+        self.manda("quatro"); self.anda(); self.anda(9); self.assertEqual(self.lidas()[-1], "tres")
+
+    def test_encerrar_para_a_sequencia(self):
+        self.esperando("um", "dois"); self.c.play(self.c.msgs[0].id); self.anda()
+        self.c.executar("encerrar"); self.anda(); self.anda(9); self.assertEqual(self.lidas(), ["um"])
+
+    def test_chamada_no_meio_para_a_sequencia(self):
+        self.esperando("um", "dois"); self.c.play(self.c.msgs[0].id); self.anda(); self.v.microfone = True; self.anda()
+        self.v.microfone = False; self.anda(60); self.anda(); self.assertEqual(self.lidas(), ["um"])
+        self.c.play(self.c.atual.id); self.anda(); self.acaba(); self.assertEqual(self.lidas(), ["um", "dois"])  # o play retoma
+
+    def test_bipe_curto_nao_segura_e_musica_segura(self):
+        self.v.som = True; self.anda(); self.manda("um"); self.anda(3); self.assertEqual(self.lidas(), [])
+        self.v.som = False; self.anda(); self.assertEqual(self.lidas(), ["um"]); self.acaba()
+        self.v.som = True; self.anda(); self.manda("dois"); self.anda(5); self.anda(5); self.v.som = False; self.anda(); self.anda(9)
+        self.assertEqual(self.lidas(), ["um"])
+
+    def test_prepara_a_proxima_antes_do_fim(self):
+        self.manda("um"); self.manda("dois"); self.anda(); self.anda(); self.assertEqual(self.t.preparadas, ["dois"])
+
+    def test_pausa_escolhida_entre_as_mensagens(self):
+        fala.salvar_config(pausa_entre_seg=3); self.manda("um"); self.manda("dois"); self.anda(2); self.acaba()
+        self.assertEqual(self.lidas(), ["um"]); self.anda(3); self.assertEqual(self.lidas(), ["um", "dois"])
+
+
+class ParouNoMeio(Base):
+    def test_parar_no_meio_nao_conta_como_ouvida_e_marca_o_ponto(self):
+        self.manda("um"); self.anda(); self.t.pos = 4.0; self.c.executar("encerrar"); m = self.c.msgs[0]
+        self.assertEqual((m.estado, m.pos), ("parada", 4.0))
+        self.anda(3 * 3600); self.anda(48 * 3600); self.assertEqual(self.c.msgs, [m])     # fica até a pessoa dispensar
+        self.assertEqual((self.c.novas, self.c.paradas), ([], [m]))                        # e não volta a falar sozinha
+        c2 = self.nova_caixa(); self.assertEqual((c2.msgs[0].estado, c2.msgs[0].pos), ("parada", 4.0))
+        self.c.play(m.id); self.assertEqual(self.t.tocadas[-1], ("um", 4.0))
+        self.t.terminou(); self.anda(); self.assertEqual((m.estado, m.pos), ("ouvida", 0.0))
+
+    def test_parar_no_ultimo_segundo_e_ter_ouvido(self):
+        self.manda("um"); self.anda(); self.t.pos = 9.5; self.c.executar("encerrar"); self.assertEqual(self.c.msgs[0].estado, "ouvida")
+
+    def test_ouvir_de_novo_e_parar_continua_ouvida(self):
+        self.manda("um"); self.anda(); self.t.terminou(); self.anda(); m = self.c.msgs[0]
+        self.c.play(m.id); self.t.pos = 2.0; self.c.executar("encerrar"); self.assertEqual((m.estado, m.pos), ("ouvida", 2.0))
+
+    def test_prazo_escolhido_para_as_paradas(self):
+        fala.salvar_config(limpar_paradas_min=30); self.manda("um"); self.anda(2); self.t.pos = 4.0; self.c.executar("encerrar")
+        self.anda(29 * 60); self.assertEqual(len(self.c.msgs), 1); self.anda(2 * 60); self.assertEqual(self.c.msgs, [])
+
+
+class VozNoMeio(Base):
+    def test_troca_a_voz_so_quando_a_pessoa_para_de_mexer(self):
+        self.manda("um"); self.anda()
+        fala.salvar_config(velocidade=1.4); self.c.executar("sinal"); self.anda(0.3); self.assertEqual(self.t.trocas, [])
+        fala.salvar_config(velocidade=1.5); self.c.executar("sinal"); self.anda(0.3); self.assertEqual(self.t.trocas, [])
+        self.anda(0.4); self.assertEqual(self.t.trocas, ["um"]); self.anda(5); self.assertEqual(self.t.trocas, ["um"])
+
+
+class Trecho(Base):
+    def test_le_so_o_trecho_e_some(self):
+        fala.definir_sinal("amarelo"); self.anda(2); self.manda("resposta inteira"); self.anda(); m = self.c.msgs[0]
+        self.c.ler_trecho(m, "só isto"); self.assertEqual(self.lidas(), ["só isto"]); self.assertEqual(self.c.atual.titulo, m.titulo)
+        self.t.terminou(); self.anda(); self.assertEqual(self.c.msgs, [m]); self.assertEqual(m.estado, "nova")
+        self.assertEqual(fala.arquivos("item"), [fala._arq(f"item-{m.id}.json")])
+        self.assertNotEqual((fala.ler_json(fala._arq("ultima.json")) or {}).get("texto"), "só isto")
+
+    def test_parar_o_trecho_tambem_some(self):
+        self.manda("um"); self.anda(); self.t.terminou(); self.anda()
+        self.c.ler_trecho(self.c.msgs[0], "a"); self.c.ler_trecho(self.c.msgs[0], "b"); self.c.executar("encerrar")
+        self.assertEqual([m.texto for m in self.c.msgs], ["um"])
+
+
+class Guardadas(Base):
+    """O histórico da tela Mensagens."""
+
+    def setUp(self):
+        super().setUp()
+        self.h = historico.Historico(os.path.join(tempfile.mkdtemp(prefix="hbc-hist-"), "h.db"))
+        self.c.historico = self.h
+
+    def tearDown(self): self.h.fechar(); super().tearDown()
+
+    def test_ouvida_e_dispensada_continuam_no_historico(self):
+        self.manda("um", original="**Um**"); self.anda(); self.t.terminou(); self.anda(); self.c.dispensar(self.c.msgs[0].id)
+        d, = self.h.listar(); self.assertEqual((d["estado"], d["original"]), ("ouvida", "**Um**")); self.assertEqual(self.c.msgs, [])
+        m = self.c.reabrir(d); self.anda(9); self.assertEqual(self.c.msgs, [m]); self.c.play(m.id); self.assertEqual(self.lidas(), ["um", "um"])
+        self.c.apagar(m.id); self.assertEqual((self.h.listar(), self.c.msgs), ([], []))
+
+    def test_busca_sem_acento_e_filtros(self):
+        fala.definir_sinal("amarelo"); self.anda(2)
+        self.manda("Ação concluída", app="codex"); self.manda("outra coisa"); self.anda()
+        self.assertEqual([d["texto"] for d in self.h.listar("acao")], ["Ação concluída"])
+        self.assertEqual([d["texto"] for d in self.h.listar("codex concluida")], ["Ação concluída"])
+        self.assertEqual(self.h.listar("100%_"), []); self.assertEqual(len(self.h.listar(app="claude", estado="nova")), 1)
+
+    def test_prazo_e_nao_guardar(self):
+        self.manda("um"); self.anda(); self.agora += 6 * 86400; self.anda(); self.assertEqual(self.h.total(), 1)
+        self.agora += 2 * 86400; self.anda(); self.assertEqual(self.h.total(), 0)
+        fala.salvar_config(historico_dias=0); self.anda(2); self.manda("dois"); self.anda(); self.assertEqual(self.h.total(), 0)
+
+    def test_avisos_de_outros_programas_so_se_a_pessoa_pedir(self):
+        fala.ligar_programa("X", True); self.anda(2)
+        self.manda("particular", tipo="notificacao", app="X"); self.anda(); self.assertEqual(self.h.total(), 0)
+        fala.salvar_config(historico_avisos=True); self.anda(2)
+        self.manda("pode", tipo="notificacao", app="X"); self.anda(); self.assertEqual(self.h.total(), 1)
+
+    def test_arquivo_estragado_nao_derruba(self):
+        p = os.path.join(tempfile.mkdtemp(prefix="hbc-hist-"), "h.db")
+        with open(p, "wb") as f: f.write(b"isto nao e um banco" * 100)
+        h = historico.Historico(p); self.assertEqual(h.total(), 0); h.fechar()
+
+
 class Config(Base):
     def test_modo_antigo_vira_sinal(self):
         for modo, chave, valor in (("desligada", "sinal", "vermelho"), ("curta", "conteudo", "curta")):
@@ -283,6 +422,128 @@ class Config(Base):
     def test_config_nunca_pela_metade(self):
         fala.salvar_config(voz="x"); self.assertEqual(fala.ler_json(fala._arq("config.json"))["voz"], "x")
         self.assertFalse([a for a in os.listdir(fala.PASTA) if a.endswith(".tmp")])
+
+
+class RevisaoDoPainel(Base):
+    """Falhas achadas na revisão de 28/12/2026."""
+
+    def esperando(self, *textos, sinal="amarelo", **cfg):
+        fala.salvar_config(sinal=sinal, **cfg)
+        self.c._reler_config(agora=True)
+        for t in textos:
+            self.manda(t); self.anda()
+
+    def muda(self, **cfg):
+        fala.salvar_config(**cfg)
+        self.c.executar("sinal")
+
+    def test_no_amarelo_ouvir_todas_nao_volta_sozinho_depois_da_chamada(self):
+        self.esperando("um", "dois", "tres")
+        self.c.executar("todas"); self.anda()
+        self.v.microfone = True; self.anda()
+        self.assertTrue(self.t.pausado)
+        self.v.microfone = False
+        for _ in range(5): self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+
+    def test_chamada_na_pausa_entre_duas_segura_a_proxima(self):
+        self.esperando("um", "dois", pausa_entre_seg=3)
+        self.c.executar("todas"); self.anda()
+        self.t.terminou(); self.anda()
+        self.v.microfone = True
+        for _ in range(8): self.anda()
+        self.v.microfone = False
+        for _ in range(8): self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+
+    def test_no_amarelo_a_sequencia_espera_o_nosso_ditado(self):
+        self.esperando("um", "dois")
+        self.c.executar("todas"); self.anda()
+        self.dita = True; self.anda()
+        self.t.pausado = False; self.t.terminou(); self.anda(); self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+        self.dita = False
+        for _ in range(3): self.anda()
+        self.assertEqual(self.lidas(), ["um", "dois"])
+
+    def test_ouvir_todas_numa_chamada_para_na_chamada_seguinte(self):
+        self.esperando("um", "dois", sinal="amarelo")
+        self.v.microfone = True; self.anda()
+        self.muda(sinal="verde"); self.anda()
+        self.c.executar("todas"); self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+        self.v.microfone = False; self.anda()
+        self.v.microfone = True; self.anda()
+        self.v.microfone = False
+        for _ in range(5): self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+
+    def test_desligar_a_sequencia_no_meio_para_depois_desta(self):
+        self.esperando("um", "dois")
+        self.muda(sinal="verde"); self.c.executar("ouvir"); self.anda()
+        self.muda(sequencia=False)
+        self.t.terminou(); self.anda(); self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+
+    def test_ligar_a_sequencia_no_meio_emenda_as_que_esperam(self):
+        self.esperando("um", "dois", sequencia=False)
+        self.muda(sinal="verde"); self.c.executar("ouvir"); self.anda()
+        self.muda(sequencia=True)
+        self.t.terminou(); self.anda(); self.anda()
+        self.assertEqual(self.lidas(), ["um", "dois"])
+
+    def test_sem_sequencia_so_uma_fala_sozinha(self):
+        self.esperando(sinal="verde", sequencia=False)
+        self.manda("um"); self.manda("dois"); self.anda()
+        self.c.dispensar(self.c.atual.id); self.anda(); self.anda()
+        self.assertEqual(self.lidas(), ["um"])
+
+    def test_interrompida_antes_do_som_continua_esperando(self):
+        self.esperando("um", "dois")
+        self.c.ouvir(self.c.msgs[0].id)
+        self.t.pos = 0.2
+        self.c.ouvir(self.c.msgs[1].id)
+        self.assertEqual(self.c.msgs[0].estado, mensagens.NOVA)
+
+    def test_apagada_nao_volta_com_repetir(self):
+        self.esperando("um")
+        self.c.executar("ouvir"); self.anda(); self.t.terminou(); self.anda()
+        self.c.apagar(self.c.msgs[0].id)
+        self.c.executar("repetir"); self.anda()
+        self.assertEqual((self.lidas(), self.c.msgs), (["um"], []))
+
+    def test_parada_nao_segura_o_processo_aberto(self):
+        self.esperando("um")
+        self.c.executar("ouvir"); self.anda(); self.t.pos = 5.0; self.c.encerrar()
+        self.assertEqual(self.c.msgs[0].estado, mensagens.PARADA)
+        self.assertTrue(self.c.nada_a_fazer)
+        self.assertEqual(self.nova_caixa().msgs[0].estado, mensagens.PARADA)
+
+    def test_deixar_de_guardar_avisos_apaga_os_guardados(self):
+        h = historico.Historico(os.path.join(tempfile.mkdtemp(prefix="hbc-teste-"), "h.db"))
+        self.addCleanup(h.fechar)
+        self.c.historico = h
+        fala.ligar_programa("X", True)
+        self.muda(historico_avisos=True, sinal="amarelo")
+        self.manda("resposta"); self.manda("particular", tipo="notificacao", app="X"); self.anda()
+        self.assertEqual(h.total(), 2)
+        self.muda(historico_avisos=False); self.anda()
+        self.assertEqual(h.total(), 2)   # dá tempo de voltar atrás
+        self.agora += 11; self.anda()
+        self.assertEqual([d["texto"] for d in h.listar()], ["resposta"])
+
+    def test_desfazer_nao_guarda_aviso_particular(self):
+        h = historico.Historico(os.path.join(tempfile.mkdtemp(prefix="hbc-teste-"), "h.db"))
+        self.addCleanup(h.fechar)
+        self.c.historico = h
+        self.c.desfazer_apagar({"id": "1", "texto": "particular", "tipo": "notificacao", "app": "X"}, False)
+        self.assertEqual(h.total(), 0)
+
+    def test_aviso_particular_nunca_usa_voz_da_internet(self):
+        cfg = {**fala.CONFIG_PADRAO, "voz": "edge:a", "voz_outros": "edge:b", "voz_avisos": "edge:c"}
+        m = lambda app, tipo="fim": mensagens.Mensagem("1", "t", app=app, tipo=tipo)  # noqa: E731
+        self.assertEqual([mensagens.voz_de(m(a), cfg) for a in ("claude", "codex", "X")], ["edge:a", "edge:b", "windows:Maria"])
+        self.assertEqual(mensagens.voz_de(m("codex"), {**cfg, "voz_outros": "igual"}), "edge:a")
 
 
 if __name__ == "__main__":

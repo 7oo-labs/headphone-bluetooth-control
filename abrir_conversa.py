@@ -1,4 +1,4 @@
-"""Botão "Abrir" do balãozinho: leva até a conversa de onde veio a mensagem.
+"""Botão "Abrir" do painel: leva até a conversa de onde veio a mensagem.
 
 Claude e Codex têm um link para cada conversa. No Antigravity não há link: a conversa é procurada na lista
 lateral. Se não der para achar a conversa, pelo menos o programa vem para a frente, e a pessoa é avisada.
