@@ -3,18 +3,20 @@
 A voz é gerada em pedaços (assim a fala começa logo) e cada pedaço vira um arquivo de áudio. O tocador sabe a
 duração de cada um — a dos que ainda não ficaram prontos é estimada pelo tamanho do texto — e por isso pode
 mostrar "0:12 de 1:40" e pular para qualquer ponto. Os áudios ficam guardados até a mensagem sair da lista.
+
+A velocidade muda na hora, no som que está tocando. Por dentro as contas são em segundos de voz normal (1×); o que
+a tela mostra é dividido pela velocidade, para ser o tempo de verdade.
 """
 from __future__ import annotations
 
-import ctypes
 import os
 import queue
 import threading
 import time
 import wave
 
+import som_windows
 import vozes
-
 
 
 def estimar(texto: str, voz: str, velocidade: float) -> float:
@@ -36,12 +38,13 @@ class Audio:
 
     def __init__(self, id_: str, texto: str, voz: str, velocidade: float, pasta: str, trabalhadores: int = 3,
                  vez: int = 0) -> None:
-        self.chave = (texto, voz, velocidade)
-        self.voz, self.velocidade = voz, velocidade
+        self.chave = (texto, voz)
+        self.voz, self.velocidade = voz, velocidade   # se a velocidade mudar no meio, vale para os que ainda faltam
         self.pedacos = vozes.dividir_rapido(texto) or [" "]
         self.base = os.path.join(pasta, f"voz-{id_}-{time.time_ns()}")
         self.arquivos: list[str | None] = [None] * len(self.pedacos)
-        self.duracoes = [estimar(p, voz, velocidade) for p in self.pedacos]
+        self.duracoes = [estimar(p, voz, 1.0) for p in self.pedacos]   # em voz normal (1×)
+        self.feitas = [1.0] * len(self.pedacos)                        # a velocidade com que cada pedaço foi gravado
         self.erros: dict[int, str] = {}
         self.vez = vez            # pedaço que está tocando (os geradores seguem a partir daqui)
         self._fazendo: set[int] = set()
@@ -102,9 +105,9 @@ class Audio:
                 if i is None:
                     return
                 self._fazendo.add(i)
-            arquivo, erro = None, ""
+            arquivo, feita, erro = None, 1.0, ""
             try:
-                arquivo = self._gerar_um(i)
+                arquivo, feita = self._gerar_um(i)
             except Exception as ex:  # noqa: BLE001
                 erro = str(ex) or type(ex).__name__
             with self._cond:
@@ -114,25 +117,26 @@ class Audio:
                         _apagar(arquivo)
                     return
                 if arquivo:
-                    self.duracoes[i] = max(duracao(arquivo), 0.05)
+                    self.duracoes[i], self.feitas[i] = max(duracao(arquivo) * feita, 0.05), feita
                     self.arquivos[i] = arquivo
                 else:
                     self.erros[i] = erro
                 self._cond.notify_all()
 
-    def _gerar_um(self, i: int) -> str:
-        if self.voz.startswith("edge:") and self._falhas_online < 2:
+    def _gerar_um(self, i: int) -> tuple[str, float]:
+        """(arquivo, velocidade com que a voz saiu)"""
+        velocidade = self.velocidade
+        tem_palavra = any(ch.isalnum() for ch in self.pedacos[i])   # só pontuação: a voz online não devolve áudio
+        if self.voz.startswith("edge:") and self._falhas_online < 2 and tem_palavra:
             arquivo = f"{self.base}-{i}.mp3"
             try:
-                vozes.gerar_arquivo(self.voz, self.velocidade, self.pedacos[i], arquivo)
-                return arquivo
+                return arquivo, vozes.gerar_arquivo(self.voz, velocidade, self.pedacos[i], arquivo) or velocidade
             except Exception:  # noqa: BLE001 — sem internet ou serviço lento: este pedaço vai na voz do Windows
                 self._falhas_online += 1
                 _apagar(arquivo)
         voz = vozes.VOZ_RESERVA if self.voz.startswith("edge:") else self.voz
         arquivo = f"{self.base}-{i}.wav"
-        vozes.gerar_arquivo(voz, self.velocidade, self.pedacos[i], arquivo)
-        return arquivo
+        return arquivo, vozes.gerar_arquivo(voz, velocidade, self.pedacos[i], arquivo) or velocidade
 
     def apagar(self) -> None:
         with self._cond:
@@ -150,51 +154,17 @@ def _apagar(arquivo: str) -> None:
         pass
 
 
-class _Mci:
-    """O tocador de áudio que já vem no Windows. Cada áudio aberto só pode ser usado pela thread que o abriu."""
-
-    def __init__(self) -> None:
-        self._enviar = ctypes.windll.winmm.mciSendStringW
-        self._buf = ctypes.create_unicode_buffer(128)
-        self._n = 0
-
-    def _cmd(self, texto: str) -> str:
-        r = self._enviar(texto, self._buf, 128, None)
-        if r:
-            raise OSError(f"o Windows não conseguiu tocar o som (código {r})")
-        return self._buf.value
-
-    def abrir(self, arquivo: str) -> str:
-        self._n += 1
-        alias = f"hbc{os.getpid()}x{self._n}"
-        tipo = "waveaudio" if arquivo.endswith(".wav") else "mpegvideo"
-        self._cmd(f'open "{arquivo}" type {tipo} alias {alias}')
-        self._cmd(f"set {alias} time format milliseconds")
-        return alias
-
-    def tocar(self, alias: str, desde: float) -> None:
-        self._cmd(f"play {alias} from {max(0, int(desde * 1000))}")
-
-    def posicao(self, alias: str) -> float:
-        return int(self._cmd(f"status {alias} position") or 0) / 1000
-
-    def tocando(self, alias: str) -> bool:
-        return self._cmd(f"status {alias} mode") == "playing"
-
-    def fechar(self, alias: str) -> None:
-        self._enviar(f"close {alias}", None, 0, None)
-
-
 class Tocador:
     """Toca uma mensagem por vez, numa thread própria. Cada leitura tem uma ficha: aviso de leitura velha não confunde."""
 
     ESPERA_MAXIMA = 40.0  # segundos esperando um pedaço ficar pronto
 
-    def __init__(self, pasta: str, voz_de, mci=None, sinal=None) -> None:
+    def __init__(self, pasta: str, voz_de, som=None, sinal=None) -> None:
         """voz_de(msg) -> (voz, velocidade)"""
         self.pasta, self.voz_de = pasta, voz_de
         self._sinal = sinal                       # toca o som curtinho de "chegou"
-        self._mci_de_fora = mci
+        self._som_de_fora = som
+        self._vel = 1.0                           # a velocidade de agora
         self._cmds: queue.Queue = queue.Queue()
         self._eventos: queue.Queue = queue.Queue()
         self._audios: dict[str, Audio] = {}
@@ -210,13 +180,14 @@ class Tocador:
         antes = self._audios.get(msg.id)
         audio = self.preparar(msg)
         guardado, fracao = getattr(msg, "total", 0.0), None
+        total = audio.total / self._vel
         if audio is not antes and guardado:   # outra voz ou velocidade: o mesmo ponto da mensagem, não o mesmo segundo
             fracao = min(1.0, pos / guardado)
-            pos = fracao * audio.total
-        self.pos, self.total, self.pausado, self.preparando = pos, audio.total, False, True
+            pos = fracao * total
+        self.pos, self.total, self.pausado, self.preparando = pos, total, False, True
         if pos <= 0 and self._sinal and msg.tipo in ("fim", "aviso"):
             threading.Thread(target=self._sinal, args=(msg.tipo,), daemon=True).start()
-        self._cmds.put(("tocar", ficha, (audio, pos, fracao)))
+        self._cmds.put(("tocar", ficha, (audio, pos * self._vel, fracao)))
 
     def pausar(self) -> None:
         self.pausado = True
@@ -232,7 +203,23 @@ class Tocador:
 
     def ir_para(self, segundos: float) -> None:
         self.pos = max(0.0, min(segundos, self.total))
-        self._cmds.put(("ir", 0, segundos))
+        self._cmds.put(("ir", 0, segundos * self._vel))
+
+    def saltar(self, segundos: float) -> None:
+        """Volta (negativo) ou avança a partir de onde está. A conta é feita na thread do som: cliques seguidos se somam."""
+        self.pos = max(0.0, min(self.pos + segundos, self.total))
+        self._cmds.put(("saltar", 0, segundos * self._vel))
+
+    def mudar_velocidade(self, v: float) -> None:
+        """Vale na hora, no som que está tocando. O ponto da leitura não muda, só o tempo que falta."""
+        with self._trava:
+            if v == self._vel:
+                return
+            razao, self._vel = self._vel / v, v
+            for a in self._audios.values():
+                a.velocidade = v
+        self.pos, self.total = self.pos * razao, self.total * razao
+        self._cmds.put(("velocidade", 0, None))
 
     def eventos(self) -> list:
         saida = []
@@ -247,9 +234,10 @@ class Tocador:
 
     def preparar(self, msg) -> Audio:
         voz, velocidade = self.voz_de(msg)
+        self.mudar_velocidade(velocidade)
         with self._trava:
             a = self._audios.get(msg.id)
-            if a is None or a.chave != (msg.texto, voz, velocidade) or a.erros:
+            if a is None or a.chave != (msg.texto, voz) or a.erros:
                 if a:
                     self._cmds.put(("apagar", 0, a))
                 a = self._audios[msg.id] = Audio(msg.id, msg.texto, voz, velocidade, self.pasta)
@@ -258,9 +246,10 @@ class Tocador:
     def mudar_voz(self, msg) -> None:
         """No meio da leitura: prepara a nova voz enquanto a atual segue, e troca quando ela estiver pronta."""
         voz, velocidade = self.voz_de(msg)
+        self.mudar_velocidade(velocidade)
         with self._trava:
             velho = self._audios.get(msg.id)
-            if velho is None or velho.chave == (msg.texto, voz, velocidade):
+            if velho is None or velho.chave == (msg.texto, voz):
                 return
             novo = self._audios[msg.id] = Audio(msg.id, msg.texto, voz, velocidade, self.pasta, vez=velho.vez)
         self._cmds.put(("trocar", 0, (velho, novo)))
@@ -278,8 +267,8 @@ class Tocador:
 
     # ------------------------------------------------------------------ thread do tocador
     def _rodar(self) -> None:
-        self._mci = self._mci_de_fora or _Mci()
-        self._aberto: dict[int, str] = {}   # pedaço -> alias
+        self._som = self._som_de_fora       # o do Windows só é criado na primeira leitura: parado, o app fica mais leve
+        self._aberto: dict = {}             # pedaço -> som aberto
         self._audio: Audio | None = None
         self._novo: Audio | None = None     # a mesma mensagem com outra voz, ainda ficando pronta
         self._f, self._i, self._desde, self._rodando, self._em_pausa = 0, 0, 0.0, False, False
@@ -304,8 +293,8 @@ class Tocador:
         self._fechar_tudo()
 
     def _fechar_tudo(self) -> None:
-        for alias in self._aberto.values():
-            self._mci.fechar(alias)
+        for som in self._aberto.values():
+            self._som.fechar(som)
         self._aberto.clear()
         if self._novo:
             self._audio.apagar()   # a que fica guardada para a próxima vez é a nova
@@ -314,6 +303,7 @@ class Tocador:
 
     def _comando(self, cmd: str, ficha: int, valor) -> None:
         if cmd == "tocar":
+            self._som = self._som or som_windows.criar()
             self._fechar_tudo()
             self._audio, pos, fracao = valor
             self._f, self._em_pausa = ficha, False
@@ -337,33 +327,47 @@ class Tocador:
         elif cmd == "pausar" and not self._em_pausa:
             self._em_pausa = True
             if self._rodando:
-                alias = self._aberto[self._i]
-                self._desde = self._mci.posicao(alias)
-                self._mci._cmd(f"stop {alias}")
+                self._desde = self._dentro()
+                self._som.parar(self._aberto[self._i])
                 self._rodando = False
         elif cmd == "continuar" and self._em_pausa:
             self._em_pausa = False
             self._limite = time.monotonic() + self.ESPERA_MAXIMA
         elif cmd == "ir":
             self._posicionar(valor)
+        elif cmd == "saltar":
+            self._posicionar(self._audio.inicio(self._i) + self._dentro() + valor)
+        elif cmd == "velocidade":
+            for i, som in self._aberto.items():
+                self._som.velocidade(som, self._ritmo(i))
+
+    def _dentro(self) -> float:
+        """Em que ponto do pedaço a leitura está (em voz normal)."""
+        return self._som.posicao(self._aberto[self._i]) * self._audio.feitas[self._i] if self._rodando else self._desde
+
+    def _ritmo(self, i: int) -> float:
+        """Quanto acelerar este pedaço, que já foi gravado numa certa velocidade."""
+        r = self._vel / self._audio.feitas[i]
+        return 1.0 if abs(r - 1) < 0.05 else r   # diferença que não se nota: melhor não mexer no som
 
     def _posicionar(self, segundos: float, fracao: float | None = None) -> None:
         if self._rodando:
-            self._mci._cmd(f"stop {self._aberto[self._i]}")
+            self._som.parar(self._aberto[self._i])
         self._rodando = False
         self._i, self._desde = self._audio.onde(segundos) if fracao is None else self._audio.onde_fracao(fracao)
         self._audio.vez = self._i
         self._limite = time.monotonic() + self.ESPERA_MAXIMA
         self._soltar(menos=(self._i,))
-        self.pos = self._audio.inicio(self._i) + self._desde
+        self.pos = (self._audio.inicio(self._i) + self._desde) / self._vel
 
     def _soltar(self, menos: tuple) -> None:
         for i in [k for k in self._aberto if k not in menos]:
-            self._mci.fechar(self._aberto.pop(i))
+            self._som.fechar(self._aberto.pop(i))
 
-    def _abrir(self, i: int) -> str:
+    def _abrir(self, i: int):
         if i not in self._aberto:
-            self._aberto[i] = self._mci.abrir(self._audio.arquivos[i])
+            self._aberto[i] = self._som.abrir(self._audio.arquivos[i])
+            self._som.velocidade(self._aberto[i], self._ritmo(i))
         return self._aberto[i]
 
     def _trocar_se_pronto(self) -> None:
@@ -380,7 +384,7 @@ class Tocador:
             return
         if not n.pronto(i):
             return
-        dentro = self._mci.posicao(self._aberto[i]) if self._rodando else self._desde
+        dentro = self._dentro()
         self._soltar(menos=())
         a.apagar()
         self._audio, self._novo, self._rodando = n, None, False
@@ -391,9 +395,9 @@ class Tocador:
         if self._novo:
             self._trocar_se_pronto()
         a = self._audio
-        self.total = a.total
+        self.total = a.total / self._vel
         if self._em_pausa:
-            self.pos = a.inicio(self._i) + self._desde
+            self.pos = (a.inicio(self._i) + self._desde) / self._vel
             return
         if not self._rodando:
             if not a.pronto(self._i):
@@ -404,12 +408,11 @@ class Tocador:
                     raise OSError("a voz demorou demais para ficar pronta")
                 return
             self.preparando = False
-            self._mci.tocar(self._abrir(self._i), min(self._desde, max(0.0, a.duracoes[self._i] - 0.05)))
+            self._som.tocar(self._abrir(self._i), min(self._desde, max(0.0, a.duracoes[self._i] - 0.05)) / a.feitas[self._i])
             self._rodando = True
             return
-        alias = self._aberto[self._i]
-        if self._mci.tocando(alias):
-            self.pos = a.inicio(self._i) + min(self._mci.posicao(alias), a.duracoes[self._i])
+        if self._som.tocando(self._aberto[self._i]):
+            self.pos = (a.inicio(self._i) + min(self._dentro(), a.duracoes[self._i])) / self._vel
             j = self._i + 1
             if j < len(a.pedacos) and j not in self._aberto and a.pronto(j):
                 self._abrir(j)  # deixa o próximo aberto: assim quase não há pausa entre os pedaços
@@ -417,7 +420,7 @@ class Tocador:
         # acabou este pedaço
         self._rodando, self._desde = False, 0.0
         if self._i + 1 >= len(a.pedacos):
-            self.pos = a.total
+            self.pos = a.total / self._vel
             ficha = self._f
             self._fechar_tudo()
             self._eventos.put(("fim", ficha, None))

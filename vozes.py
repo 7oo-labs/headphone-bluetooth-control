@@ -14,6 +14,7 @@ import queue
 import re
 import threading
 import time
+import wave
 from typing import Callable
 
 # (id, nome falado, descrição curta)
@@ -25,7 +26,8 @@ CATALOGO = [
     ("edge:en-US-AndrewMultilingualNeural", "Andrew", "voz natural, masculina, multilíngue"),
     ("edge:en-US-AvaMultilingualNeural", "Ava", "voz natural, feminina, multilíngue"),
 ]
-VELOCIDADE_MIN, VELOCIDADE_MAX = 0.7, 2.0
+VELOCIDADE_MIN, VELOCIDADE_MAX = 0.7, 3.0
+VELOCIDADE_MAX_ONLINE = 2.0   # acima disto a voz online devolve o mesmo áudio (medido); o tocador acelera o resto
 
 Parar = Callable[[], bool]
 
@@ -144,6 +146,7 @@ class VozWindows:
                 break
         # SAPI: +10 ≈ 3x mais rápido, -10 ≈ 3x mais devagar
         self.sp.Rate = max(-10, min(10, round(10 * math.log(velocidade) / math.log(3))))
+        self.velocidade_real = 3 ** (self.sp.Rate / 10)   # ela só anda em degraus: é esta a que sai
 
     def falar(self, texto: str, parar: Parar, pausado: Parar = lambda: False) -> None:
         self.sp.Speak(texto, 1)  # assíncrono
@@ -243,12 +246,14 @@ VOZ_RESERVA = "windows:Maria"
 _por_thread = threading.local()  # cada thread precisa da sua própria voz do Windows
 
 
-def gerar_arquivo(voz_id: str, velocidade: float, texto: str, arquivo: str) -> None:
-    """Transforma o texto num arquivo de áudio (.mp3 na voz online, .wav nas do Windows), sem tocar nada."""
+def gerar_arquivo(voz_id: str, velocidade: float, texto: str, arquivo: str) -> float:
+    """Transforma o texto num arquivo de áudio (.mp3 na voz online, .wav nas do Windows), sem tocar nada.
+    Devolve a velocidade que a voz conseguiu usar; o tocador completa a diferença."""
     tipo, _, nome = voz_id.partition(":")
     velocidade = max(VELOCIDADE_MIN, min(VELOCIDADE_MAX, velocidade))
     if tipo == "edge":
         import edge_tts
+        velocidade = min(velocidade, VELOCIDADE_MAX_ONLINE)
         fala = edge_tts.Communicate(texto, nome, rate=f"{round((velocidade - 1) * 100):+d}%")
 
         async def salvar() -> None:
@@ -256,7 +261,7 @@ def gerar_arquivo(voz_id: str, velocidade: float, texto: str, arquivo: str) -> N
         asyncio.run(salvar())
         if os.path.getsize(arquivo) < 200:
             raise OSError("a voz online não devolveu áudio")
-        return
+        return velocidade
     import comtypes
     import comtypes.client
     if not getattr(_por_thread, "com", False):
@@ -275,6 +280,20 @@ def gerar_arquivo(voz_id: str, velocidade: float, texto: str, arquivo: str) -> N
         sp.Speak(texto, 16)  # 16 = é texto puro, não comandos
     finally:
         destino.Close()
+    _garantir_som(arquivo)
+    return _por_thread.voz.velocidade_real
+
+
+def _garantir_som(arquivo: str) -> None:
+    """Um pedaço que é só pontuação sai sem áudio nenhum, e o Windows não abre um arquivo vazio: vira um instante de silêncio."""
+    with wave.open(arquivo, "rb") as w:
+        vazio = w.getnframes() == 0
+    if vazio:
+        with wave.open(arquivo, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(22050)
+            w.writeframes(bytes(2 * 2205))   # 0,1 segundo
 
 
 def criar(voz_id: str, velocidade: float = 1.0, pasta: str = "."):

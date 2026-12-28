@@ -14,7 +14,7 @@ import vozes
 from historico import simples
 from mensagens import campo_da_voz
 from respostas import limpar_para_fala
-from visual import Botao, Escolha, Fluxo, quando, tempo, vezes
+from visual import Botao, Escolha, Fluxo, quando, tempo
 
 _PARTES = re.compile(r"`([^`\n]+)`|\*\*(.+?)\*\*|__(.+?)__|\[([^\]\n]+)\]\([^)\s]+\)|(?<![\w*])\*([^*\n]+)\*(?![\w*])")
 
@@ -126,8 +126,9 @@ class Mapa:
 
 
 class JanelaTexto(visual.Janela):
-    NOME, TITULO, TAMANHO, MINIMO = "texto", "Texto da resposta", (860, 680), (560, 420)
+    NOME, TITULO, TAMANHO, MINIMO = "texto", "Texto da resposta", (940, 700), (560, 420)
     LETRA_MIN, LETRA_MAX = 12, 32
+    LADO = 12   # margem do rodapé
 
     def __init__(self, telas) -> None:
         self.msg, self._pintado, self._mapa, self._desde, self._trecho = None, None, None, 0, None
@@ -142,48 +143,63 @@ class JanelaTexto(visual.Janela):
     def montar(self) -> None:
         c, m, cfg = self.c, self.msg, self.caixa.cfg
         self.attributes("-topmost", bool(cfg["texto_topo"]))
-        topo = tk.Frame(self, bg=c["fundo"], padx=18, pady=12)
+        topo = tk.Frame(self, bg=c["fundo"], padx=18, pady=10)
         topo.pack(fill="x")
-        linha = tk.Frame(topo, bg=c["fundo"])
-        linha.pack(fill="x")
-        self.bt_fixar = Botao(linha, "Sempre no topo", self._fixar, "fixar", c=c, tamanho=12, ligado=bool(cfg["texto_topo"]),
-                              dica="Manter esta janela por cima das outras")
-        self.bt_fixar.pack(side="right", anchor="n", padx=(12, 0))
         titulo = f"{m.nome_app}: {m.titulo}" if m else ""
         self.title(titulo or self.TITULO)
-        rot = tk.Label(linha, text=titulo, font=(visual.FORTE, 16), fg=c["texto"], bg=c["fundo"], anchor="w", justify="left")
-        rot.pack(side="left", fill="x", expand=True)
-        visual.quebrar(rot, self.larg - self.bt_fixar.winfo_reqwidth() - 60)
+        rot = tk.Label(topo, text=titulo, font=(visual.FORTE, 16), fg=c["texto"], bg=c["fundo"], anchor="w", justify="left")
+        rot.pack(fill="x")
+        visual.quebrar(rot, self.larg - 44)
         self.lbl_info = tk.Label(topo, font=(visual.FAMILIA, 12), fg=c["dica"], bg=c["fundo"], anchor="w")
-        self.lbl_info.pack(fill="x", pady=(2, 8))
+        self.lbl_info.pack(fill="x", pady=(2, 0))
+        self._montar_rodape()   # antes do texto: numa janela baixa, quem encolhe é o texto
+        self._montar_texto()
+        self._selecionou()
+        self.atualizar()
+        self.txt.focus_set()
 
-        f = Fluxo(topo)
-        f.pack(fill="x")
-        self.bt_play = f.por(Botao(f, "Ouvir tudo", self._play, "play", "principal", c=c))
-        self.bt_trecho = f.por(Botao(f, "Ouvir a seleção", self._ouvir_selecao, "voz", c=c,
-                                     dica="Selecione um trecho com o mouse e ouça só ele"))
-        self.bt_daqui = f.por(Botao(f, "Ouvir daqui em diante", self._ouvir_daqui, "baixo", c=c, dica="A partir de onde você clicou no texto"))
-        self.bt_parar = f.por(Botao(f, "Parar", self.caixa.encerrar, "parar", c=c))
-        self.barra = tk.Canvas(topo, height=round(26 * self.escala), bg=c["fundo"], highlightthickness=0, bd=0, cursor="hand2")
-        self.barra.pack(fill="x", pady=(8, 4))
+    def _montar_rodape(self) -> None:
+        """A barra de tempo e, embaixo dela, todos os controles numa linha só."""
+        c, cfg = self.c, self.caixa.cfg
+        rod = tk.Frame(self, bg=c["fundo"], padx=self.LADO, pady=8)
+        rod.pack(side="bottom", fill="x")
+        linha = tk.Frame(rod, bg=c["fundo"])
+        linha.pack(fill="x", pady=(0, 6))
+        n = visual.SALTO
+        self.bts_salto = (
+            Botao(linha, str(n), lambda: self._saltar(visual.SALTO), "avancar", c=c, tamanho=12, icone_no_fim=True, dica=f"Avançar {n} segundos"),
+            Botao(linha, str(n), lambda: self._saltar(-visual.SALTO), "voltar", c=c, tamanho=12, dica=f"Voltar {n} segundos"))
+        for b in self.bts_salto:
+            b.pack(side="right", padx=(8, 0))
+        self.barra = tk.Canvas(linha, height=self.bts_salto[0].h, bg=c["fundo"], highlightthickness=0, bd=0, cursor="hand2")
+        self.barra.pack(side="left", fill="x", expand=True)
         self.barra.bind("<Button-1>", self._pular)
 
-        f = Fluxo(topo)
-        f.pack(fill="x", pady=(4, 0))
-        self.bt_voz = f.por(Escolha(f, self._vozes(), self._voz_atual(), self._mudou_voz, c, "Voz", 12, 34))
-        f.por(Botao(f, icone_="menos", cmd=lambda: self._velocidade(-0.1), c=c, tamanho=12, dica="Mais devagar"), 14)
-        self.lbl_vel = f.por(tk.Label(f, font=(visual.FORTE, 13), fg=c["texto"], bg=c["fundo"], width=5))
-        f.por(Botao(f, icone_="mais", cmd=lambda: self._velocidade(0.1), c=c, tamanho=12, dica="Mais rápido"))
-        f.por(Botao(f, icone_="letra_menos", cmd=lambda: self._letra(-1), c=c, tamanho=12, dica="Letra menor"), 14)
-        f.por(Botao(f, icone_="letra_mais", cmd=lambda: self._letra(1), c=c, tamanho=12, dica="Letra maior"))
-        self.bt_copiar = f.por(Botao(f, "Copiar tudo", self._copiar, "copiar", c=c, tamanho=12), 14)
-        f.por(Botao(f, "Abrir no editor", lambda: self.telas.abrir_no_editor(self.msg), "editar", c=c, tamanho=12))
-        f.por(Botao(f, "Ir para a conversa", self._ir, "abrir", c=c, tamanho=12))
+        f = self.controles = Fluxo(rod, espaco=4)
+        f.pack(fill="x")
 
+        def so_icone(nome: str, acao, dica: str, antes: int = 0, **k) -> Botao:
+            return f.por(Botao(f, icone_=nome, cmd=acao, c=c, tamanho=12, dica=dica, **k), antes)
+        self.bt_play = so_icone("play", self._play, "Ouvir tudo", tipo="principal")
+        self.bt_parar = so_icone("parar", self.caixa.encerrar, "Parar")
+        self.bt_trecho = f.por(Botao(f, "Ouvir daqui", self._ouvir_trecho, "voz", c=c, tamanho=12, reserva="Ouvir seleção",
+                                     dica=self._dica_trecho))
+        self.bt_voz = f.por(Escolha(f, self._vozes(), self._voz_atual(), self._mudou_voz, c, "Trocar a voz", 12, 16, curto=True), 6)
+        self._larg_trecho, self._cabe_em = self.bt_trecho.w, None
+        self.vel = f.por(visual.Velocidade(f, cfg["velocidade"], self._velocidade, c))
+        so_icone("letra_menos", lambda: self._letra(-1), "Letra menor", 6)
+        so_icone("letra_mais", lambda: self._letra(1), "Letra maior")
+        self.bt_copiar = so_icone("copiar", self._copiar, "Copiar tudo", 6)
+        so_icone("editar", lambda: self.telas.abrir_no_editor(self.msg), "Abrir no editor de texto")
+        so_icone("abrir", self._ir, "Ir para a conversa")
+        self.bt_fixar = so_icone("fixar", self._fixar, "Manter esta janela por cima das outras", ligado=bool(cfg["texto_topo"]))
+
+    def _montar_texto(self) -> None:
+        c, m = self.c, self.msg
         area = tk.Frame(self, bg=c["linha"])
         area.pack(fill="both", expand=True)
         dentro = tk.Frame(area, bg=c["cartao"])
-        dentro.pack(fill="both", expand=True, pady=(1, 0))
+        dentro.pack(fill="both", expand=True, pady=1)
         t = self.txt = tk.Text(dentro, wrap="word", bg=c["cartao"], fg=c["texto"], relief="flat", bd=0, padx=22, pady=16,
                                insertbackground=c["realce"], insertwidth=3, selectbackground=c["selecionado"],
                                selectforeground=c["sobre_selecionado"], inactiveselectbackground=c["selecionado"],
@@ -208,9 +224,6 @@ class JanelaTexto(visual.Janela):
         t.bind("<<Selection>>", lambda e: self._selecionou())
         t.bind("<Button-3>", self._menu)
         t.bind("<Control-MouseWheel>", lambda e: (self._letra(1 if e.delta > 0 else -1), "break")[1])
-        self._selecionou()
-        self.atualizar()
-        t.focus_set()
 
     def _estilos(self) -> None:
         t, c = self.txt, self.c
@@ -248,11 +261,14 @@ class JanelaTexto(visual.Janela):
         trecho = toca and self.caixa.atual.id == self._trecho
         pausado = self.tocador.pausado
         if toca:
-            self.bt_play.mudar(texto="Continuar" if pausado else "Pausar", icone="play" if pausado else "pausa")
+            self.bt_play.mudar(dica="Continuar" if pausado else "Pausar", icone="play" if pausado else "pausa")
         else:
-            self.bt_play.mudar(texto=f"Continuar de {tempo(m.pos)}" if m.pos > 1 else "Ouvir tudo", icone="play")
+            self.bt_play.mudar(dica=f"Continuar de {tempo(m.pos)}" if m.pos > 1 else "Ouvir tudo", icone="play")
         self.bt_parar.mudar(vale=toca)
-        self.lbl_vel.configure(text=vezes(cfg["velocidade"]))
+        for b in self.bts_salto:   # ficam no lugar mesmo sem leitura: sumindo, o próximo clique cairia na barra
+            b.mudar(vale=toca)
+        self.vel.definir(cfg["velocidade"])
+        self._caber()
         if self._voz_vista != cfg[self._campo_voz()]:
             self.bt_voz.definir(self._voz_atual())
         pos, total = (self.tocador.pos, self.tocador.total) if toca else (m.pos, m.total)
@@ -279,6 +295,10 @@ class JanelaTexto(visual.Janela):
         b.create_oval(x - r, y - r, x + r, y + r, fill=c["texto"], width=0)
         b.create_text(W - 4, y, text=f"{tempo(pos)} / {tempo(total)}", font=(visual.FAMILIA, 12), fill=c["dica"], anchor="e")
         self._trilho = (r, fim - r)
+
+    def _saltar(self, segundos: float) -> None:
+        if self._daqui():
+            self.caixa.saltar(self.caixa.atual.id, segundos)
 
     def _pular(self, e) -> None:
         a, b = getattr(self, "_trilho", (0, 1))
@@ -321,7 +341,21 @@ class JanelaTexto(visual.Janela):
         return self.txt.get("sel.first", "sel.last") if self.txt.tag_ranges("sel") else ""
 
     def _selecionou(self) -> None:
-        self.bt_trecho.mudar(vale=bool(self._selecao().strip()))
+        texto = "Ouvir seleção" if self._selecao().strip() else "Ouvir daqui"
+        self.bt_trecho.mudar(texto="" if self._so_icone else texto, dica=self._dica_trecho if not self._so_icone else texto)
+
+    _so_icone, _dica_trecho = False, "Clique num ponto do texto, ou selecione um trecho, e ouça a partir dele"
+
+    def _caber(self) -> None:
+        """Numa janela estreita o botão com texto fica só com o ícone, para os controles não passarem de uma linha."""
+        larg = self.controles.winfo_width() if self.winfo_ismapped() else self.larg - 2 * self.LADO
+        if (larg, self.bt_voz.w) != self._cabe_em:
+            self._cabe_em = larg, self.bt_voz.w
+            self._so_icone = self.controles.total() - self.bt_trecho.w + self._larg_trecho > larg
+            self._selecionou()
+
+    def _ouvir_trecho(self) -> None:
+        self._ouvir_selecao() if self._selecao().strip() else self._ouvir_daqui()
 
     def _ouvir_selecao(self) -> None:
         if self._selecao().strip():
@@ -342,8 +376,8 @@ class JanelaTexto(visual.Janela):
     def _copiar(self) -> None:
         self.clipboard_clear()
         self.clipboard_append(self.msg.original or self.msg.texto)
-        self.bt_copiar.mudar(texto="Copiado", icone="certo")
-        self.after(1500, lambda: self.bt_copiar.winfo_exists() and self.bt_copiar.mudar(texto="Copiar tudo", icone="copiar"))
+        self.bt_copiar.mudar(icone="certo", ligado=True)
+        self.after(1500, lambda: self.bt_copiar.winfo_exists() and self.bt_copiar.mudar(icone="copiar", ligado=False))
 
     def _ir(self) -> None:
         if self.telas.balao:
@@ -362,9 +396,9 @@ class JanelaTexto(visual.Janela):
         self.caixa.executar("sinal")
         self._estilos()
 
-    def _velocidade(self, d: float) -> None:
-        if self.telas.balao:
-            self.telas.balao._velocidade(d)
+    def _velocidade(self, v: float) -> None:
+        fala.salvar_config(velocidade=v)
+        self.caixa.executar("sinal")
 
     def _campo_voz(self) -> str:
         return "voz" if self.msg is None else campo_da_voz(self.msg)
@@ -377,7 +411,7 @@ class JanelaTexto(visual.Janela):
         if self._campo_voz() == "voz_avisos":   # aviso particular: só vozes que não usam a internet
             return [(v, f"{n} · {d}") for v, n, d in vozes.catalogo() if not v.startswith("edge:")]
         lista = [(v, f"{n} · {d}") for v, n, d in vozes.catalogo()]
-        return lista if self._campo_voz() == "voz" else [("igual", "A mesma voz do Claude"), None, *lista]
+        return lista if self._campo_voz() == "voz" else [("igual", "Igual ao Claude · a mesma voz"), None, *lista]
 
     def _mudou_voz(self, voz: str) -> None:
         fala.salvar_config(**{self._campo_voz(): voz})
@@ -399,7 +433,7 @@ class JanelaTexto(visual.Janela):
             self._play()
             return "break"
         if e.keysym == "Return":
-            self._ouvir_selecao() if self._selecao().strip() else self._ouvir_daqui()
+            self._ouvir_trecho()
             return "break"
         if e.keysym == "Tab" and not ctrl:
             e.widget.tk_focusNext().focus_set()

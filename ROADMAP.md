@@ -64,6 +64,8 @@ e um aviso mostra qual programa estava em primeiro plano se o gancho for pulado.
     conversa e limpar; sinal verde/amarelo/vermelho; espera sozinho com o microfone em uso ou outro som tocando;
   - [x] painel com rolagem, velocidade, leitura em sequência, ponto onde parou e quatro aparências (completa, reduzida,
     básica e texto), com temas, cor de destaque e tamanho das letras;
+  - [x] velocidade que vale na hora, sem afinar a voz (até 3×), voltar e avançar 10 segundos, e a linha já ouvida saindo
+    da lista em 5 segundos (tempo configurável);
   - [x] tela **Texto**: a resposta por escrito, ouvir a seleção, trocar voz e velocidade, sempre no topo, abrir no editor;
   - [x] tela **Mensagens**: tudo o que está guardado, com busca e filtros; todos os tempos configuráveis;
   - [~] Codex e Antigravity: lidos pelos avisos do Windows (`notificacoes.py`) e, como segundo caminho, pelo gancho

@@ -17,7 +17,7 @@ class TocadorFalso:
         self.pos = self.total = 0.0
         self.pausado = self.preparando = False
         self.tocadas, self._ev, self.ficha, self.esquecidas = [], [], 0, []
-        self.preparadas, self.trocas = [], []
+        self.preparadas, self.trocas, self.velocidades = [], [], []
 
     def estimar(self, m): return 10.0
     def tocar(self, ficha, m, pos):
@@ -27,9 +27,11 @@ class TocadorFalso:
     def continuar(self): self.pausado = False
     def parar(self): self.pausado = False
     def ir_para(self, s): self.pos = s
+    def saltar(self, s): self.pos = max(0.0, min(self.pos + s, self.total))
     def esquecer(self, id_): self.esquecidas.append(id_)
     def preparar(self, m): self.preparadas.append(m.texto)
     def mudar_voz(self, m): self.trocas.append(m.texto)
+    def mudar_velocidade(self, v): self.velocidades.append(v)
     def eventos(self):
         e, self._ev = self._ev, []
         return e
@@ -253,6 +255,15 @@ class Linhas(Base):
         self.t.terminou(); self.anda()
         self.c.ir_para(m.id, 3.0); self.assertEqual(self.t.tocadas[-1], ("um", 3.0))
 
+    def test_voltar_e_avancar_so_na_que_esta_sendo_lida(self):
+        self.manda("um"); self.manda("dois"); self.anda(); a, b = self.c.msgs
+        self.t.pos = 6.0
+        self.c.saltar(a.id, -4); self.assertEqual(self.t.pos, 2.0)
+        self.c.saltar(b.id, 4); self.assertEqual((self.t.pos, self.c.atual), (2.0, a))   # clique numa que não está tocando
+        self.c.play(a.id); self.c.saltar(a.id, 3); self.assertEqual((self.t.pos, self.t.pausado), (5.0, True))
+        self.t.terminou(); self.anda(); n = len(self.t.tocadas)
+        self.c.saltar(a.id, -10); self.assertEqual(len(self.t.tocadas), n)               # acabou na hora do clique
+
     def test_ouvida_sai_sozinha_e_nova_fica(self):
         self.manda("um"); self.anda(); self.t.terminou(); self.anda()
         fala.definir_sinal("amarelo"); self.anda(2); self.manda("dois"); self.anda()
@@ -272,6 +283,37 @@ class Linhas(Base):
 
     def test_conversa_do_codex_nao_vira_destino_do_ditado(self):
         self.manda("um", app="codex"); self.anda(); self.assertIsNone(fala.ultima_conversa(5))
+
+    def test_a_ja_ouvida_sai_logo_mas_nao_debaixo_do_mouse(self):
+        self.manda("um"); self.anda(); self.t.terminou(); self.anda(3); self.assertEqual(len(self.c.msgs), 1)
+        self.c.segurar = lambda m: True; self.anda(10); self.assertEqual(len(self.c.msgs), 1)
+        self.c.segurar = lambda m: False; self.anda(0.1); self.assertEqual(self.c.msgs, [])
+
+    def test_prazo_antigo_em_minutos_continua_valendo(self):
+        import json
+        for antes, depois in ((5, 5), (30, 1800), (0, 0), (-1, -1)):
+            with open(fala._arq("config.json"), "w", encoding="utf-8") as f: json.dump({"limpar_ouvidas_min": antes}, f)
+            c = fala.salvar_config(); self.assertEqual(c["limpar_ouvidas_seg"], depois); self.assertNotIn("limpar_ouvidas_min", fala.config())
+
+    def test_repetir_e_a_ultima_mesmo_que_ja_tenha_saido_do_painel(self):
+        self.manda("um"); self.anda(); self.t.pos = 4.0; self.c.executar("encerrar"); self.anda(1)
+        self.manda("dois"); self.anda(1); self.t.terminou(); self.anda(); self.anda(20); self.assertEqual([m.texto for m in self.c.msgs], ["um"])
+        self.c.executar("repetir"); self.assertEqual(self.lidas()[-1], "dois")
+
+    def test_controle_de_velocidade(self):
+        import visual
+        self.assertEqual([visual.nova_velocidade(*x) for x in ((1.3, 0.1), (3.0, 0.1), (0.7, -0.1), (1.0, -0.1))], [1.4, 3.0, 0.7, 0.9])
+
+    def test_ouvida_que_parou_no_meio_ao_ouvir_de_novo_fica_marcada(self):
+        self.manda("um"); self.anda(); self.t.terminou(); self.anda(); m = self.c.msgs[0]; self.c.play(m.id); self.t.pos = 6.0
+        self.c.executar("encerrar"); self.anda(60); self.assertEqual([(x.estado, x.pos) for x in self.c.msgs], [("ouvida", 6.0)])
+
+    def test_repetir_acha_o_aviso_que_ja_saiu_e_nao_guarda_em_arquivo(self):
+        fala.ligar_programa("Zap", True); self.c.executar("sinal"); self.manda("resposta"); self.anda(); self.t.terminou(); self.anda(9)
+        self.manda("recado", app="Zap", tipo="notificacao"); self.anda(); self.t.terminou(); self.anda(); self.anda(9); self.assertEqual(self.c.msgs, [])
+        self.assertEqual(fala.ler_json(fala._arq("ultima.json"))["texto"], "resposta")
+        self.c.executar("repetir"); self.assertEqual(self.lidas()[-1], self.lidas()[-2]); self.t.terminou(); self.anda(); self.anda(9)
+        fala.ligar_programa("Zap", False); self.c.executar("sinal"); self.c.executar("repetir"); self.assertEqual(self.lidas()[-1], "resposta")
 
     def test_repetir(self):
         self.manda("um"); self.anda(); self.t.terminou(); self.anda(); self.c.dispensar(self.c.msgs[0].id)
@@ -354,9 +396,16 @@ class ParouNoMeio(Base):
 class VozNoMeio(Base):
     def test_troca_a_voz_so_quando_a_pessoa_para_de_mexer(self):
         self.manda("um"); self.anda()
-        fala.salvar_config(velocidade=1.4); self.c.executar("sinal"); self.anda(0.3); self.assertEqual(self.t.trocas, [])
-        fala.salvar_config(velocidade=1.5); self.c.executar("sinal"); self.anda(0.3); self.assertEqual(self.t.trocas, [])
+        fala.salvar_config(voz="windows:a"); self.c.executar("sinal"); self.anda(0.3); self.assertEqual(self.t.trocas, [])
+        fala.salvar_config(voz="windows:b"); self.c.executar("sinal"); self.anda(0.3); self.assertEqual(self.t.trocas, [])
         self.anda(0.4); self.assertEqual(self.t.trocas, ["um"]); self.anda(5); self.assertEqual(self.t.trocas, ["um"])
+
+    def test_velocidade_vale_na_hora_e_as_outras_acompanham(self):
+        self.manda("um"); self.manda("dois"); self.anda(); a, b = self.c.msgs
+        b.pos, b.total = 4.0, 10.0
+        fala.salvar_config(velocidade=2.0); self.c.executar("sinal")
+        self.assertEqual((self.t.velocidades, self.t.trocas), ([2.0], [])); self.assertEqual((b.pos, b.total), (2.0, 5.0))
+        self.anda(1); self.assertEqual(self.t.trocas, [])
 
 
 class Trecho(Base):
@@ -386,7 +435,7 @@ class Guardadas(Base):
     def test_ouvida_e_dispensada_continuam_no_historico(self):
         self.manda("um", original="**Um**"); self.anda(); self.t.terminou(); self.anda(); self.c.dispensar(self.c.msgs[0].id)
         d, = self.h.listar(); self.assertEqual((d["estado"], d["original"]), ("ouvida", "**Um**")); self.assertEqual(self.c.msgs, [])
-        m = self.c.reabrir(d); self.anda(9); self.assertEqual(self.c.msgs, [m]); self.c.play(m.id); self.assertEqual(self.lidas(), ["um", "um"])
+        m = self.c.reabrir(d); self.anda(3); self.assertEqual(self.c.msgs, [m]); self.c.play(m.id); self.assertEqual(self.lidas(), ["um", "um"])
         self.c.apagar(m.id); self.assertEqual((self.h.listar(), self.c.msgs), ([], []))
 
     def test_busca_sem_acento_e_filtros(self):

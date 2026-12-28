@@ -36,7 +36,7 @@ CONFIG_PADRAO = {
     "programas": {},                 # quais programas entram na lista: {"codex": True, "Chrome|web.whatsapp.com": True}
     "sequencia": True,               # no verde, ao terminar uma mensagem começa a próxima que espera
     # tempos (-1 = nunca / só quando a pessoa pedir)
-    "limpar_ouvidas_min": 5,         # tira do painel depois de ouvida (0 = na hora)
+    "limpar_ouvidas_seg": 5,         # tira do painel depois de ouvida (0 = na hora)
     "limpar_paradas_min": -1,        # tira do painel a que parou no meio
     "esperar_horas": 24,             # quanto tempo uma mensagem não ouvida espera no painel
     "historico_dias": 7,             # quanto tempo a tela Mensagens guarda (0 = não guarda)
@@ -133,6 +133,9 @@ def config() -> dict:
             salvo["sinal"] = "vermelho"
         elif antigo == "curta":
             salvo["conteudo"] = "curta"
+    antes = salvo.pop("limpar_ouvidas_min", None)   # era em minutos; os 5 de fábrica demoravam demais para a linha sumir
+    if isinstance(antes, int) and antes != 5:
+        salvo.setdefault("limpar_ouvidas_seg", antes * 60 if antes > 0 else antes)
     return {**CONFIG_PADRAO, **salvo}
 
 

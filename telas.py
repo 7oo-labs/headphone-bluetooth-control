@@ -68,6 +68,11 @@ class Telas:
         if self.balao:
             self.balao.avisar(texto)
 
+    def mostrando(self, id_: str) -> bool:
+        """O texto desta mensagem está aberto numa janela?"""
+        j = self.abertas.get("texto")
+        return bool(j and j.winfo_exists() and j.msg and j.msg.id == id_)
+
     # ------------------------------------------------------------------ mensagens
     def achar(self, id_: str | None) -> Mensagem | None:
         """Na lista do painel ou no histórico. Sem id: a que está sendo lida, ou a última que chegou."""

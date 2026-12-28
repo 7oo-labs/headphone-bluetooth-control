@@ -90,6 +90,8 @@ class Caixa:
 
     def __init__(self, tocador, vigia, relogio=time.time, historico=None) -> None:
         self.tocador, self.vigia, self.relogio, self.historico = tocador, vigia, relogio, historico
+        self._ultimo_aviso: dict | None = None
+        self.segurar = lambda m: False          # a tela diz se esta linha não pode sumir agora
         self.pedidos_de_tela: list[dict] = []   # janelas que alguém pediu para abrir, consumidas pela tela
         self._cadeia: str | None = None         # a pessoa deu play: as próximas seguem (guarda o motivo daquela hora)
         self._ultima = -1                       # lugar na lista da última lida: a próxima vem depois dela
@@ -175,7 +177,9 @@ class Caixa:
         velha, self.cfg = self.cfg, fala.config()
         if self.cfg["programas"] != velha.get("programas"):
             self._programas_desligados()
-        if any(self.cfg[c] != velha.get(c) for c in ("voz", "voz_outros", "voz_avisos", "velocidade")):
+        if self.cfg["velocidade"] != velha.get("velocidade"):
+            self._mudou_velocidade(velha.get("velocidade") or 1.0)
+        if any(self.cfg[c] != velha.get(c) for c in ("voz", "voz_outros", "voz_avisos")):
             self._voz_mudou_em = self.relogio()
         if self.cfg["sequencia"] != velha.get("sequencia"):
             if not self.cfg["sequencia"]:
@@ -250,6 +254,8 @@ class Caixa:
 
     def _programas_desligados(self) -> None:
         """Desligou um programa: os avisos dele saem na hora; as respostas das IAs ficam, mas não falam sozinhas."""
+        if self._ultimo_aviso and not fala.programa_ligado(self._ultimo_aviso["app"]):
+            self._ultimo_aviso = None
         for m in list(self.msgs):
             if fala.programa_ligado(m.app):
                 continue
@@ -407,6 +413,11 @@ class Caixa:
         else:
             self.ouvir(id_, segundos)
 
+    def saltar(self, id_: str, segundos: float) -> None:
+        """Voltar ou avançar um pouco na que está sendo lida. Se ela acabou bem na hora do clique, não faz nada."""
+        if self.atual and self.atual.id == id_:
+            self.tocador.saltar(segundos)
+
     def encerrar(self) -> None:
         """Para o que está sendo lido. O resto da lista espera o play, para a pessoa poder falar em paz."""
         self.infos.clear()
@@ -425,6 +436,8 @@ class Caixa:
     def apagar(self, id_: str) -> None:
         """Tira da lista e também do histórico."""
         self.dispensar(id_)
+        if self._ultimo_aviso and self._ultimo_aviso["id"] == id_:
+            self._ultimo_aviso = None
         ultima = fala.ler_json(fala._arq("ultima.json"))
         if isinstance(ultima, dict) and ultima.get("id") == id_:
             fala.apagar(fala._arq("ultima.json"))
@@ -442,6 +455,7 @@ class Caixa:
         """Apaga tudo o que ficou guardado. O que ainda espera ser ouvido continua."""
         for m in [x for x in self.msgs if x.estado != NOVA and x is not self.atual]:
             self._tirar(m)
+        self._ultimo_aviso = None
         fala.apagar(fala._arq("ultima.json"))
         fala.apagar_textos()
         if self.historico:
@@ -457,7 +471,9 @@ class Caixa:
             self._tirar(m)
 
     def _repetir(self) -> None:
-        ouvidas = [m for m in self.msgs if m.ouvida_em]
+        d = self._ultimo_aviso or fala.ler_json(fala._arq("ultima.json"))
+        d = d if isinstance(d, dict) and d.get("texto") else None   # a última lida, que já pode ter saído do painel
+        ouvidas = [m for m in self.msgs if m.ouvida_em and m.ouvida_em >= (d or {}).get("ouvida_em", 0.0)]
         if self.atual and self.atual.tipo != "info":
             self.tocador.ir_para(0)
             self.tocador.continuar()
@@ -465,8 +481,7 @@ class Caixa:
         if ouvidas:
             self.ouvir(max(ouvidas, key=lambda m: m.ouvida_em).id, 0.0)
             return
-        d = fala.ler_json(fala._arq("ultima.json"))
-        if isinstance(d, dict) and d.get("texto"):
+        if d:
             m = self.reabrir({**d, "estado": OUVIDA})
             self.mostrar = True
             self.ouvir(m.id, 0.0)
@@ -529,10 +544,18 @@ class Caixa:
             self._adiantada = m.id
             self.tocador.preparar(m)
 
+    def _mudou_velocidade(self, antes: float) -> None:
+        """Vale na hora, no que está tocando. Nas outras, o tempo e o ponto marcado acompanham."""
+        self.tocador.mudar_velocidade(self.cfg["velocidade"])
+        razao = antes / self.cfg["velocidade"]
+        for m in self.msgs:
+            if m is not self.atual:
+                m.pos, m.total = m.pos * razao, m.total * razao
+
     def _trocar_voz(self) -> None:
-        """Mudou a voz ou a velocidade no meio da leitura: segue do mesmo ponto com a nova."""
+        """Mudou a voz no meio da leitura: segue do mesmo ponto com a nova."""
         if self._voz_mudou_em is None or self.relogio() - self._voz_mudou_em < 0.5:
-            return  # espera a pessoa parar de apertar + e −
+            return  # espera a pessoa parar de escolher
         self._voz_mudou_em, self._adiantada = None, ""
         if self.atual:
             self.tocador.mudar_voz(self.atual)
@@ -557,10 +580,13 @@ class Caixa:
             m.ouvida_em = self.relogio()
             fala.guardar_conversa(asdict(m))
             if m.tipo not in ("notificacao", "trecho"):  # aviso de outro programa pode ser particular: não fica guardado depois de sair
+                self._ultimo_aviso = None
                 try:
                     fala.gravar_json(fala._arq("ultima.json"), asdict(m))
                 except OSError:
                     pass
+            elif m.tipo == "notificacao":
+                self._ultimo_aviso = asdict(m)   # só na memória, para "repetir" achar o aviso que já saiu do painel
 
     def _largar(self, ouvida: bool, terminou: bool = False, parada: bool = False) -> None:
         """ouvida: chegou ao fim. parada: a pessoa interrompeu — não conta como ouvida e o ponto fica marcado.
@@ -668,13 +694,16 @@ class Caixa:
 
     def _arrumar(self) -> None:
         agora, c = self.relogio(), self.cfg
-        prazos = {OUVIDA: c["limpar_ouvidas_min"], PARADA: c["limpar_paradas_min"]}
+        parada = c["limpar_paradas_min"]
+        prazos = {OUVIDA: c["limpar_ouvidas_seg"], PARADA: parada * 60 if parada > 0 else parada}
         for m in [x for x in self.msgs if x is not self.atual]:
             if m.estado == NOVA:
                 sai = c["esperar_horas"] >= 0 and agora - max(m.criado, m.ouvida_em) > max(c["esperar_horas"], 1) * 3600
             else:
-                minutos = prazos.get(m.estado, 5)
-                sai = minutos >= 0 and agora - m.ouvida_em >= max(minutos * 60, 4)
+                # ouvida antes, mas parada no meio (ou com erro) ao ouvir de novo: o ponto fica marcado, como nas paradas
+                no_meio = m.estado == PARADA or m.pos >= 1.0 or m.erro
+                prazo = prazos[PARADA if no_meio else OUVIDA]
+                sai = prazo >= 0 and agora - m.ouvida_em >= max(prazo, 1) and not (m.estado == OUVIDA and self.segurar(m))
             if sai:
                 self._tirar(m)
         if self.historico and agora - self._vencido_em > 600:

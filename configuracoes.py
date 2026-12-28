@@ -55,7 +55,9 @@ TEMPOS_PAINEL = [
      "Sem ninguém mexer, ele vira um botão pequeno enquanto houver mensagem esperando."),
     ("sumir_seg", "Esconder o painel depois de", [*_segundos(3, 6, 10, 20, 30, 60, 300), (-1, "Nunca")],
      "Quando não há mais nada para ouvir."),
-    ("limpar_ouvidas_min", "Tirar do painel as já ouvidas", [*_minutos(0, 1, 5, 15, 30, 60, 240), (-1, "Só quando eu tirar")], ""),
+    ("limpar_ouvidas_seg", "Tirar do painel as já ouvidas", [(0, "Na hora"), *_segundos(3, 5, 10, 20, 30, 60, 300, 900, 1800), (3600, "1 hora"), (14400, "4 horas"),
+                                                             (-1, "Só quando eu tirar")], "As respostas continuam na tela Mensagens, se você guarda o histórico. Os avisos de outros programas, "
+     "só se você escolher guardar."),
     ("limpar_paradas_min", "Tirar do painel as que parei no meio", [*_minutos(5, 15, 30, 60, 240, 1440), (-1, "Só quando eu tirar")],
      "O ponto onde você parou fica marcado."),
     ("esperar_horas", "Tirar do painel as que não ouvi", [*[(h, _plural(h, "hora", "horas")) for h in (1, 4, 12, 24, 48)],
@@ -125,8 +127,8 @@ class Configuracoes(visual.Janela):
             v = getattr(self, nome, None)
             if v is not None and v.get() != novo[campo] and self.cfg.get(campo) != novo[campo]:
                 v.set(novo[campo])
-        if hasattr(self, "lbl_vel") and self.lbl_vel.winfo_exists():
-            self.lbl_vel.configure(text=visual.vezes(novo["velocidade"]))
+        if hasattr(self, "vel") and self.vel.winfo_exists():
+            self.vel.definir(novo["velocidade"])
         if hasattr(self, "es_outros") and self.es_outros.winfo_exists() and self.cfg["voz_outros"] != novo["voz_outros"]:
             self.es_outros.definir(novo["voz_outros"])
         if hasattr(self, "es_avisos") and self.es_avisos.winfo_exists() and self.cfg["voz_avisos"] != novo["voz_avisos"]:
@@ -266,10 +268,8 @@ class Configuracoes(visual.Janela):
         b = cartao(p, "Velocidade", c, "relogio")
         linha = tk.Frame(b, bg=c["cartao"])
         linha.pack(fill="x")
-        Botao(linha, "Devagar", lambda: self._velocidade(-0.1), "menos", c=c).pack(side="left")
-        self.lbl_vel = tk.Label(linha, text=visual.vezes(self.cfg["velocidade"]), fg=c["texto"], bg=c["cartao"], width=6, font=(visual.FORTE, 20))
-        self.lbl_vel.pack(side="left", padx=4)
-        Botao(linha, "Rápido", lambda: self._velocidade(0.1), "mais", c=c).pack(side="left")
+        self.vel = visual.Velocidade(linha, self.cfg["velocidade"], lambda v: self._salvar(velocidade=v), c, 13)
+        self.vel.pack(side="left")
         Botao(linha, "Ouvir um exemplo", self._exemplo, "play", "principal", c=c).pack(side="right")
         b = cartao(p, "Voz do Claude", c, "voz")
         lista = vozes.catalogo()
@@ -288,11 +288,6 @@ class Configuracoes(visual.Janela):
                                  "Escolher a voz", 13, 60)
         self.es_avisos.pack(anchor="w")
         explicacao(b, "Só vozes do Windows: o texto não sai do computador.", c)
-
-    def _velocidade(self, d: float) -> None:
-        v = min(vozes.VELOCIDADE_MAX, max(vozes.VELOCIDADE_MIN, round(self.cfg["velocidade"] + d, 1)))
-        self._salvar(velocidade=v)
-        self.lbl_vel.configure(text=visual.vezes(v))
 
     def _mudou_voz(self) -> None:
         self._salvar(voz=self.var_voz.get())

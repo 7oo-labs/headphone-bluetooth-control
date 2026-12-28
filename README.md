@@ -61,7 +61,8 @@ python -m unittest discover -p "test_*.py"
 | `janela_mensagens.py` | A tela **Mensagens**: tudo o que está guardado, com busca e filtros. |
 | `janela_texto.py` | A tela **Texto**: a resposta por escrito, com leitura do trecho escolhido. |
 | `configuracoes.py` | A tela **Configurações**. |
-| `tocador.py` | Junta os pedaços de voz numa linha do tempo só: pausar, continuar e pular. |
+| `tocador.py` | Junta os pedaços de voz numa linha do tempo só: pausar, continuar, pular e mudar a velocidade. |
+| `som_windows.py` | Toca os áudios com o tocador do próprio Windows, que acelera sem afinar a voz. |
 | `som_em_uso.py` | Percebe microfone em uso e outro programa tocando som. Não grava áudio nenhum. |
 | `janela_sem_foco.py` | Janela por cima de tudo que não rouba o foco. |
 | `abrir_conversa.py` | O botão "Ir para a conversa": leva até a conversa no Claude, no Codex ou no Antigravity. |
@@ -131,9 +132,13 @@ O painel aparece perto do relógio, com **uma linha para cada mensagem** e o nom
 de tudo e não tira o foco de onde você está digitando ou ditando.
 
 - **Play / pausa** em cada linha. Dá para ouvir outra e voltar: a leitura continua de onde parou.
-- **Linha do tempo:** clique num ponto para pular até ele.
+- **Linha do tempo:** clique num ponto para pular até ele. Enquanto uma mensagem está sendo lida, aparecem no fim da barra
+  os botões de **voltar e avançar 10 segundos**.
 - **Parou no meio?** A mensagem fica marcada no ponto onde parou, até você tirar ou ouvir o resto.
-- **Velocidade:** − e + no rodapé, valem na hora.
+- **Velocidade:** no rodapé, `−0,1 [ 1× 1,5× 2× 2,5× ] +0,1`. Vale na hora, no áudio que está tocando, sem afinar a voz.
+- **Já ouvidas** saem da lista em 5 segundos. As respostas continuam na tela Mensagens; os avisos de outros programas, só
+  se você escolher guardar. O tempo muda em Configurações → Tempos e histórico. Com o mouse mexendo no painel ou o texto
+  dela aberto, a linha espera.
 - **Em sequência** (no sinal Falar): ligado, ao terminar uma mensagem começa a próxima. **Ouvir N** toca todas as que esperam.
 - **Rolagem:** quando há mais mensagens do que cabem, a lista rola com a roda do mouse ou pela barra.
 - **Ler o texto**, **ir para a conversa** e **tirar da lista** em cada linha.
@@ -160,8 +165,8 @@ só fala quando você der play. As duas esperas podem ser desligadas nas Configu
 
 Mostra a resposta inteira por escrito e destaca o trecho que está sendo lido. Dá para copiar, **ouvir só o que você
 selecionou**, ouvir de um ponto em diante, trocar a voz, a velocidade e o tamanho das letras, e deixar a janela sempre
-no topo. **Abrir no editor** usa o Bloco de Notas ou outro programa que você escolher. Em Configurações → Texto da
-resposta, dá para abrir direto no editor.
+no topo. Os controles ficam no rodapé, numa linha só; pare o mouse num ícone para ver o nome. **Abrir no editor** usa o
+Bloco de Notas ou outro programa que você escolher. Em Configurações → Texto da resposta, dá para abrir direto no editor.
 
 ### A tela Mensagens
 

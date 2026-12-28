@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import font as tkfont
 
 import fala
+from vozes import VELOCIDADE_MAX, VELOCIDADE_MIN
 
 FAMILIA, FORTE = "Segoe UI", "Segoe UI Semibold"
 MONO = "Cascadia Mono"
@@ -24,12 +25,15 @@ ICONES = {
     "fone": "\uE7F6", "editar": "\uE70F", "certo": "\uE73E", "caixa": "\uE739", "caixa_cheia": "\uE73A",
     "bola": "\uECCA", "bola_cheia": "\uECCB", "baixo": "\uE70D", "cima": "\uE70E", "limpar": "\uE75C",
     "circulo": "\uEA3B", "aviso": "\uE7BA", "olho": "\uE890", "minimizar": "\uE73F", "repetir": "\uE8EE",
+    "voltar": "\uEB9E", "avancar": "\uEB9D",
     "computador": "\uE7F4", "selecionar": "\uE8B3", "lista": "\uE8FD", "tocar_todas": "\uE768",
 }
 # Se a fonte de ícones não existir, um símbolo comum no lugar (a letra de texto sempre tem estes).
 SEM_ICONES = {"play": "▶", "pausa": "II", "parar": "■", "x": "✕", "fechar": "✕", "mais": "+", "menos": "−",
               "circulo": "●", "caixa": "☐", "caixa_cheia": "☑", "bola": "○", "bola_cheia": "●", "certo": "✓",
-              "baixo": "▼", "cima": "▲", "configuracoes": "⚙"}
+              "baixo": "▼", "cima": "▲", "configuracoes": "⚙", "voltar": "«", "avancar": "»"}
+SALTO = 10   # segundos dos botões de voltar e avançar
+VELOCIDADES = (1.0, 1.5, 2.0, 2.5)   # as prontas, para escolher com um clique; de 0,1 em 0,1 nas pontas
 
 TEMAS = {
     "escuro": dict(fundo="#15161A", cartao="#202229", linha="#363A45", texto="#F2F2F2", dica="#B9BDC7",
@@ -179,8 +183,10 @@ class Botao(tk.Canvas):
     """Botão com ícone e/ou texto. tipo: "normal", "principal" (o mais importante da tela) ou "plano" (só o ícone)."""
 
     def __init__(self, pai, texto: str = "", cmd=None, icone_: str = "", tipo: str = "normal", dica: str = "",
-                 c: dict | None = None, tamanho: int = 13, ligado: bool = False) -> None:
-        self.c, self.cmd, self.tipo = c or cores(), cmd, tipo
+                 c: dict | None = None, tamanho: int = 13, ligado: bool = False, icone_no_fim: bool = False,
+                 reserva: str = "") -> None:
+        """reserva: outro texto que este botão pode mostrar; a largura já serve para os dois e nada muda de lugar."""
+        self.c, self.cmd, self.tipo, self._no_fim, self._reserva = c or cores(), cmd, tipo, icone_no_fim, reserva
         self.texto, self.icone, self.ligado, self.vale = texto, icone_, ligado, True
         super().__init__(pai, bg=pai["bg"], highlightthickness=0, bd=0, cursor="hand2", takefocus=True)
         self.f_texto = fonte_medida(self, FORTE if tipo == "principal" else FAMILIA, tamanho)
@@ -215,7 +221,8 @@ class Botao(tk.Canvas):
         lt = self.f_texto.measure(self.texto) if self.texto else 0
         meio = round(alto * 0.4) if li and lt else 0
         self.h = round(alto * 1.72)
-        self.w = max(self.h, li + lt + meio + 2 * self._folga) if lt else self.h + round(alto * 0.15)
+        maior = max(lt, self.f_texto.measure(self._reserva)) if self._reserva else lt
+        self.w = max(self.h, li + maior + meio + 2 * self._folga) if lt else self.h + round(alto * 0.15)
         self._li, self._lt, self._meio = li, lt, meio
         self.configure(width=self.w, height=self.h)
         self._desenhar()
@@ -245,10 +252,11 @@ class Botao(tk.Canvas):
             if foco:
                 caixa_redonda(self, 2, 2, self.w - 3, self.h - 3, 8, cor, fundo, borda)
         x, y = (self.w - self._li - self._meio - self._lt) // 2, self.h // 2 + (1 if self._apertado else 0)
+        xi, xt = (x + self._lt + self._meio, x) if self._no_fim else (x, x + self._li + self._meio)
         if self.icone:
-            self.create_text(x, y, text=icone(self, self.icone), font=self.f_icone, fill=letra, anchor="w")
+            self.create_text(xi, y, text=icone(self, self.icone), font=self.f_icone, fill=letra, anchor="w")
         if self.texto:
-            self.create_text(x + self._li + self._meio, y, text=self.texto, font=self.f_texto, fill=letra, anchor="w")
+            self.create_text(xt, y, text=self.texto, font=self.f_texto, fill=letra, anchor="w")
 
     def _soltou(self, e) -> None:
         estava, self._apertado = self._apertado, False
@@ -259,6 +267,89 @@ class Botao(tk.Canvas):
     def _acionar(self) -> None:
         if self.vale and self.cmd:
             self.cmd()
+
+
+def nova_velocidade(v: float, passo: float) -> float:
+    return min(VELOCIDADE_MAX, max(VELOCIDADE_MIN, round(v + passo, 1)))
+
+
+def pintar_velocidades(t, x: int, y0: int, y1: int, v: float, c: dict, fundo: str, fonte, p, mouse=None,
+                       lado: int = 42, casa: int = 40) -> list[tuple]:
+    """−0,1 [ 1× 1,5× 2× 2,5× ] +0,1, com a de agora marcada. Se ela não é uma das prontas, ganha uma casa no meio
+    das outras; a largura total é sempre a mesma, para o "+0,1" não fugir do mouse.
+    Devolve as partes que recebem clique: (x0, x1, chave, velocidade nova, dica). A última termina no fim do desenho."""
+    valores = sorted({*VELOCIDADES, v})
+    a, b = x + p(lado), x + p(lado) + p(casa) * 5
+    fim, meio, partes = b + p(lado), (y0 + y1) / 2, []
+    for x0, x1, passo, chave, dica in ((x, a, -0.1, "devagar", "Um pouco mais devagar"), (b, fim, 0.1, "rapido", "Um pouco mais rápido")):
+        nova = nova_velocidade(v, passo)
+        if mouse == chave and nova != v:
+            caixa_redonda(t, x0 + p(2), y0 + p(2), x1 - p(2), y1 - p(2), p(7), c["passar"], fundo)
+        t.create_text((x0 + x1) / 2, meio, text=("−" if passo < 0 else "+") + "0,1", font=fonte,
+                      fill=c["trilho"] if nova == v else c["texto"])
+        partes.append((x0, x1, chave, nova, dica))
+    caixa_redonda(t, a, y0 + p(1), b, y1 - p(1), p(9), c["ativo"], fundo, c["linha"])
+    for i, valor in enumerate(valores):
+        x0, x1 = a + (b - a) * i // len(valores), a + (b - a) * (i + 1) // len(valores)
+        chave = ("velocidade", valor)
+        if valor == v or mouse == chave:
+            caixa_redonda(t, x0 + p(3), y0 + p(4), x1 - p(3), y1 - p(4), p(7), c["selecionado"] if valor == v else c["passar"], c["ativo"])
+        t.create_text((x0 + x1) / 2, meio, text=vezes(valor), font=fonte, fill=c["sobre_selecionado"] if valor == v else c["texto"])
+        partes.append((x0, x1, chave, valor, ""))
+    return partes
+
+
+class Velocidade(tk.Canvas):
+    """O mesmo controle como peça de janela. No teclado, setas para os lados."""
+
+    def __init__(self, pai, v: float, ao_mudar, c: dict, tamanho: int = 12) -> None:
+        self.v, self.ao_mudar, self.c, self.mouse, self._partes = v, ao_mudar, c, None, []
+        super().__init__(pai, bg=pai["bg"], highlightthickness=0, bd=0, cursor="hand2", takefocus=True)
+        self.fonte = fonte_medida(self, FAMILIA, tamanho)
+        self.h = round(self.fonte.metrics("linespace") * 1.72)
+        self.casa = self.fonte.measure("2,5×") + 10 * self.winfo_fpixels("1i") / 96
+        self.configure(height=self.h, width=round(self.casa) * 7 + 2)
+        self.bind("<Motion>", lambda e: self._passar(self._achar(e)))
+        self.bind("<Leave>", lambda e: self._passar(None))
+        self.bind("<Button-1>", self._clicou)
+        for tecla, d in (("<Left>", -0.1), ("<minus>", -0.1), ("<Right>", 0.1), ("<plus>", 0.1)):
+            self.bind(tecla, lambda e, d=d: self._por(nova_velocidade(self.v, d)))
+        for ev in ("<FocusIn>", "<FocusOut>"):
+            self.bind(ev, lambda e: self._desenhar())
+        self.dica = Dica(self, "Velocidade da fala", c)
+        self._desenhar()
+
+    def definir(self, v: float) -> None:
+        if v != self.v:
+            self.v = v
+            self._desenhar()
+
+    def _desenhar(self) -> None:
+        self.delete("all")
+        k = round(self.casa)
+        self._partes = pintar_velocidades(self, 0, 0, self.h, self.v, self.c, self["bg"], self.fonte, lambda n: round(n * self.casa / 40),
+                                          self.mouse, 40, 40)
+        if tem_foco(self):
+            self.create_rectangle(1, 1, k * 7 - 1, self.h - 1, outline=self.c["realce"], width=2)
+
+    def _achar(self, e):
+        return next((parte for parte in self._partes if parte[0] <= e.x < parte[1]), None)
+
+    def _passar(self, parte) -> None:
+        chave = parte and parte[2]
+        if chave != self.mouse:
+            self.mouse = chave
+            self._desenhar()
+
+    def _clicou(self, e) -> None:
+        parte = self._achar(e)
+        if parte:
+            self._por(parte[3])
+
+    def _por(self, v: float) -> None:
+        if v != self.v:
+            self.definir(v)
+            self.ao_mudar(v)
 
 
 def quebrar(rotulo: tk.Label, larg: int) -> None:
@@ -601,6 +692,10 @@ class Fluxo(tk.Frame):
         w.bind("<Configure>", lambda e: self._depois(self._larg), add="+")
         return w
 
+    def total(self) -> int:
+        """A largura que tudo ocupa numa linha só."""
+        return sum(w.winfo_reqwidth() + antes for w, antes in self._pecas) + self.espaco * (len(self._pecas) - 1)
+
     def _depois(self, larg: int) -> None:
         self._larg = larg
         if not self._marcado:   # várias peças mudaram juntas: arruma uma vez só
@@ -642,14 +737,17 @@ def campo(pai, c: dict, texto: tk.StringVar, largura: int = 24) -> tk.Entry:
 class Escolha(Botao):
     """Botão que abre uma lista de escolhas. itens: [(valor, nome)]; None separa."""
 
-    def __init__(self, pai, itens, atual, ao_mudar, c: dict, dica: str = "", tamanho: int = 13, maximo: int = 30) -> None:
-        self.itens, self.atual, self.ao_mudar, self.maximo = itens, atual, ao_mudar, maximo
+    def __init__(self, pai, itens, atual, ao_mudar, c: dict, dica: str = "", tamanho: int = 13, maximo: int = 30,
+                 curto: bool = False) -> None:
+        """curto: no botão vai só o nome, sem a explicação que vem depois do ponto (·)."""
+        self.itens, self.atual, self.ao_mudar, self.maximo, self.curto = itens, atual, ao_mudar, maximo, curto
         super().__init__(pai, self._nome(), self._abrir, "baixo", dica=dica, c=c, tamanho=tamanho)
 
     _aberto = None
 
     def _nome(self) -> str:
         n = next((i[1] for i in self.itens if i and i[0] == self.atual), str(self.atual))
+        n = n.split("·")[0].strip() if self.curto else n
         return n if len(n) <= self.maximo else n[:self.maximo - 1] + "…"
 
     def definir(self, valor) -> None:
@@ -667,7 +765,10 @@ class Escolha(Botao):
                 m.add_separator()
                 continue
             m.add_command(label=("●  " if item[0] == self.atual else "     ") + item[1], command=lambda v=item[0]: self._escolheu(v))
-        m.tk_popup(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+        x, y = self.winfo_rootx(), self.winfo_rooty() + self.winfo_height()
+        if y + m.winfo_reqheight() > self.winfo_screenheight() - 48:   # no rodapé, a lista abre para cima
+            y = max(0, self.winfo_rooty() - m.winfo_reqheight())
+        m.tk_popup(x, y)
         m.grab_release()
 
     def _escolheu(self, valor) -> None:

@@ -22,7 +22,6 @@ import janela_sem_foco as jsf
 import visual
 from mensagens import voz_de
 from visual import caixa_redonda, tempo, vezes
-from vozes import VELOCIDADE_MAX, VELOCIDADE_MIN
 
 MARGEM = 12
 MOTIVOS = {"microfone": "Microfone em uso: esperando o seu play",
@@ -30,8 +29,8 @@ MOTIVOS = {"microfone": "Microfone em uso: esperando o seu play",
            "ditado": "Você está ditando: leio depois",
            "fone": "Sem fone: esperando o seu play"}
 # largura, altura do topo, do aviso, de cada linha e do rodapé (em pixels, a 100%)
-ESTILOS = {"completa": (424, 52, 30, 78, 50), "reduzida": (384, 48, 30, 46, 46), "texto": (520, 40, 28, 60, 40),
-           "basica": (432, 0, 0, 66, 0)}
+ESTILOS = {"completa": (460, 52, 30, 78, 50), "reduzida": (428, 48, 30, 46, 46), "texto": (568, 40, 28, 60, 40),
+           "basica": (480, 0, 0, 66, 0)}
 
 
 class Balao:
@@ -42,6 +41,7 @@ class Balao:
         self.raiz, self.caixa, self.tocador, self.telas = raiz, caixa, tocador, telas
         self.encolhido = False
         self.fechado = True              # a pessoa ainda não precisa ver nada
+        self._ids: list[str] = []
         self.rolagem = self.alvo = 0.0   # em pixels; o alvo é para onde a lista está indo
         self.aviso, self._aviso_ate = "", 0.0
         self.mexeu_em = time.time()
@@ -51,7 +51,7 @@ class Balao:
         self._dicas: dict = {}
         self._tempos: dict = {}
         self._mouse_em = None
-        self._mouse_desde = 0.0
+        self._mouse_desde = self._mouse_andou = 0.0
         self._arrasto = None
         self._escala = 0.0
         self._visto = 0                  # altura da lista na tela
@@ -97,6 +97,7 @@ class Balao:
 
     def atualizar(self) -> None:
         c, agora = self.caixa, time.time()
+        self._acompanhar_saidas()
         if c.mostrar:
             c.mostrar = False
             self.fechado = self.encolhido = False
@@ -139,11 +140,24 @@ class Balao:
         elif ocupado:
             self._andar_tempo()
 
+    def _acompanhar_saidas(self) -> None:
+        """Saiu uma linha de cima da parte visível: a lista desce junto, para o que a pessoa vê não sair do lugar."""
+        ids = [m.id for m in self.caixa.msgs]
+        if ids != self._ids and self._escala:
+            h = self._medidas()[3]
+            sairam = len(set(self._ids[:round(self.alvo / h)]).difference(ids)) * h
+            self.alvo, self.rolagem = max(0.0, self.alvo - sairam), max(0.0, self.rolagem - sairam)
+        self._ids = ids
+
     def _mouse_dentro(self) -> bool:
         x, y = self.janela.winfo_pointerxy()
         r = jsf.wt.RECT()
         jsf.u32.GetWindowRect(self.sf.hwnd, ctypes.byref(r))
         return r.left <= x < r.right and r.top <= y < r.bottom
+
+    def segurar(self) -> bool:
+        """O mouse está mexendo no painel? Então nenhuma linha some agora, para o clique não cair na de baixo."""
+        return self.sf.visivel and time.time() - self._mouse_andou < 6 and self._mouse_dentro()
 
     def _com_dica(self) -> bool:
         return self._mouse_em in self._dicas and time.time() - self._mouse_desde > 0.4
@@ -394,27 +408,27 @@ class Balao:
     def _rodape(self, W: int, y: int, h: int) -> None:
         t, p, c, cor = self.tela, self._p, self.caixa, self.c
         a, b = y + p(6), y + h - p(6)
-        v = c.cfg["velocidade"]
-        x = p(8)
-        self._icone(x, a, x + p(36), b, "menos", lambda: self._velocidade(-0.1), "devagar", "Mais devagar", pequeno=True,
-                    cor="" if v > VELOCIDADE_MIN else cor["trilho"])
-        t.create_text(x + p(60), (a + b) / 2, text=vezes(v), font=self.f_forte, fill=cor["texto"])
-        self._icone(x + p(84), a, x + p(120), b, "mais", lambda: self._velocidade(0.1), "rapido", "Mais rápido", pequeno=True,
-                    cor="" if v < VELOCIDADE_MAX else cor["trilho"])
-        x += p(128)
-        seguida = bool(c.cfg["sequencia"])
+        medidas = {"lado": 40, "casa": 36} if self.estilo == "reduzida" else {}
+        x = p(6)
+        for x0, x1, chave, nova, dica in visual.pintar_velocidades(t, x, a, b, c.cfg["velocidade"], cor, self.fundo, self.f_texto, p,
+                                                                   self._mouse_em, **medidas):
+            passo = {"devagar": -0.1, "rapido": 0.1}.get(chave)   # a conta é no clique: dois cliques rápidos valem dois passos
+            self._botao(x0, a, x1, b, (lambda d=passo: self._velocidade(d)) if passo else (lambda nova=nova: self._por_velocidade(nova)),
+                        chave, dica)
+            x = max(x, x1)
+        x += p(6)
         if c.sinal == "verde":
-            dica = "Ligado: ao terminar uma, começa a próxima" if seguida else "Desligado: lê uma e para"
-            if self.estilo == "reduzida":
-                self._icone(x, a, x + p(38), b, "sequencia", self._sequencia, "sequencia", dica, ligado=seguida, pequeno=True)
-            else:
-                self._rotulo(x, a, b - a, "Em sequência", self._sequencia, "sequencia", "sequencia", ligado=seguida, dica=dica)
+            self._icone(x, a, x + p(38), b, "sequencia", self._sequencia, "sequencia", self._dica_sequencia(),
+                        ligado=bool(c.cfg["sequencia"]), pequeno=True)
         n = self._para_todas()
         if n:
             texto = f"Ouvir {n}"
             larg = self._rotulo(0, a, b - a, texto, None, None, "play", medir=True)
             self._rotulo(W - p(8) - larg, a, b - a, texto, lambda: self._mexer(c.tocar_todas), "todas", "play", forte=True,
                          dica="Ouvir todas as que esperam, em seguida")
+
+    def _dica_sequencia(self) -> str:
+        return "Em sequência: ao terminar uma, começa a próxima" if self.caixa.cfg["sequencia"] else "Em sequência desligado: lê uma e para"
 
     def _para_todas(self) -> int:
         """Quantas ainda esperam o play (as que já vão tocar sozinhas não contam)."""
@@ -457,6 +471,26 @@ class Balao:
             t.itemconfigure(bola, state="normal" if m is self.caixa.atual or (m.estado == "parada" or m.erro) and pos > 0 else "hidden")
         return pintar
 
+    def _saltos(self, m, x: int, y0: int, y1: int) -> int:
+        """Voltar e avançar 10 segundos, no fim da barra da que está sendo lida. Terminam em `x`; devolve onde começam."""
+        t, p, c = self.tela, self._p, self.c
+        if m is not self.caixa.atual:
+            return x
+        n = visual.SALTO
+        for nome, d, dica in (("avancar", n, f"Avançar {n} segundos"), ("voltar", -n, f"Voltar {n} segundos")):
+            em = self._botao(x - p(44), y0, x, y1, lambda d=d: self._mexer(lambda: self.caixa.saltar(m.id, d)), (nome, m.id), dica)
+            if em:
+                caixa_redonda(t, x - p(43), y0 + p(2), x - p(1), y1 - p(2), p(8), c["passar"], self.fundo)
+            desenho, numero = (visual.icone(self.raiz, nome), self.f_icone_p), (str(n), self.f_forte)
+            pecas = (desenho, numero) if d < 0 else (numero, desenho)
+            larg = [fonte.measure(texto) for texto, fonte in pecas]
+            xi = x - p(22) - (sum(larg) + p(3)) / 2
+            for (texto, fonte), w in zip(pecas, larg):
+                t.create_text(xi, (y0 + y1) / 2, text=texto, font=fonte, fill=c["realce"] if em else c["texto"], anchor="w")
+                xi += w + p(3)
+            x -= p(44)
+        return x
+
     def _linha_completa(self, m, i: int, y: int, W: int, h: int) -> None:
         t, p, c, cor = self.tela, self._p, self.caixa, self.c
         atual = m is c.atual
@@ -469,14 +503,15 @@ class Balao:
         em = self._botao(0, y, p(66), y + h, lambda: self._mexer(lambda: c.play(m.id)), ("play", m.id))
         self._bola_play(p(36), y + h // 2, p(21), m, cheio, em)
         x = W - p(4)
-        self._icone(x - p(36), y + p(4), x, y + p(38), "x", lambda: self._mexer(lambda: c.dispensar(m.id)), ("x", m.id),
-                    "Tirar da lista", pequeno=True, cor=cor["dica"])
-        t.create_text(p(70), y + p(23), text=self._cortar(self._titulo(m), self.f_forte, x - p(40 + 70)), font=self.f_forte,
-                      fill=cor["texto"] if cheio else cor["dica"], anchor="w")
-        for nome, acao, dica in (("abrir", lambda: self._abrir(m), "Ir para a conversa"),
+        for nome, acao, dica in (("x", lambda: self._mexer(lambda: c.dispensar(m.id)), "Tirar da lista"),
+                                 ("abrir", lambda: self._abrir(m), "Ir para a conversa"),
                                  ("texto", lambda: self._texto(m), "Ler o texto na tela")):
-            self._icone(x - p(36), y + p(39), x, y + p(73), nome, acao, (nome, m.id), dica, pequeno=True)
+            self._icone(x - p(36), y + p(4), x, y + p(38), nome, acao, (nome, m.id), dica, pequeno=True,
+                        cor=cor["dica"] if nome == "x" else "")
             x -= p(36)
+        t.create_text(p(70), y + p(23), text=self._cortar(self._titulo(m), self.f_forte, x - p(4 + 70)), font=self.f_forte,
+                      fill=cor["texto"] if cheio else cor["dica"], anchor="w")
+        x = self._saltos(m, W - p(4), y + p(39), y + p(73))
         yb = y + p(56)
         id_tempo = t.create_text(x - p(4), yb, text="", font=self.f_texto, fill=cor["dica"], anchor="e")
         fixo = max(self.f_texto.measure(self._texto_do_tempo(m, *self._agora_em(m))), self.f_texto.measure("0:00 / 00:00"))
@@ -498,6 +533,7 @@ class Balao:
                                  ("texto", lambda: self._texto(m), "Ler o texto na tela")):
             self._icone(x - p(34), y + p(4), x, y + h - p(6), nome, acao, (nome, m.id), dica, pequeno=True, cor=cor["dica"])
             x -= p(34)
+        x = self._saltos(m, x, y + p(4), y + h - p(6))
         curto = lambda pos, total: "…" if atual and self.tocador.preparando else tempo(total - pos if atual else pos or total)  # noqa: E731
         id_tempo = t.create_text(x - p(4), y + h // 2 - p(1), text="", font=self.f_texto, anchor="e",
                                  fill=cor["realce"] if m.estado == "parada" else cor["dica"])
@@ -518,11 +554,11 @@ class Balao:
             self._tempos[m.id](*self._agora_em(m))
 
     # ------------------------------------------------------------------ aparência "texto": como um prompt de comando
-    def _palavra(self, x: int, y: int, texto: str, acao, chave, cor: str = "", ancora: str = "w") -> int:
+    def _palavra(self, x: int, y: int, texto: str, acao, chave, cor: str = "", ancora: str = "w", dica: str = "") -> int:
         """Um comando escrito, que fica realçado ao passar o mouse. Devolve onde ele termina (ou começa)."""
         larg = self.f_mono.measure(texto)
         x0 = x if ancora == "w" else x - larg
-        em = self._botao(x0 - self._p(3), y - self._p(14), x0 + larg + self._p(3), y + self._p(14), acao, chave)
+        em = self._botao(x0 - self._p(3), y - self._p(14), x0 + larg + self._p(3), y + self._p(14), acao, chave, dica)
         id_ = self.tela.create_text(x0, y, text=texto, font=self.f_mono, anchor="w",
                                     fill=self.c["fundo"] if em else cor or self.c["texto"])
         if em:
@@ -554,27 +590,40 @@ class Balao:
                                    ("[texto]", lambda: self._texto(m), "texto"), ("[ir]", lambda: self._abrir(m), "abrir"),
                                    ("[x]", lambda: self._mexer(lambda: c.dispensar(m.id)), "x")):
             x = self._palavra(x, y + p(43), texto, acao, (chave, m.id), cor["texto"] if cheio else cor["dica"]) + p(8)
-        id_tempo = t.create_text(W - p(12), y + p(43), text="", font=self.f_mono, fill=cor["dica"], anchor="e")
-        n = 8
+        fim = W - p(12)
+        if atual:
+            for nome, d in (("avancar", visual.SALTO), ("voltar", -visual.SALTO)):
+                fim = self._palavra(fim, y + p(43), f"[{d:+}s]", lambda d=d: self._mexer(lambda: c.saltar(m.id, d)), (nome, m.id), ancora="e") - p(8)
+        id_tempo = t.create_text(fim, y + p(43), text="", font=self.f_mono, fill=cor["dica"], anchor="e")
+        fim -= self.f_mono.measure("00:00") + p(8)
+        n = max(0, min(8, (fim - x) // self.f_mono.measure("█")))   # a barra encolhe se os comandos precisarem do lugar
         larg = self.f_mono.measure("█") * n
-        fim = W - p(12) - self.f_mono.measure("00:00") - p(8)
         id_barra = t.create_text(fim - larg, y + p(43), text="", font=self.f_mono, fill=cor["realce"] if cheio else cor["dica"], anchor="w")
-        if fim - larg > x:
+        if n:
             self._botao(fim - larg, y + p(30), fim, y + h - p(4), ("tempo", m.id, fim - larg, fim), ("tempo", m.id))
 
         def pintar(pos: float, total: float) -> None:
             k = round(n * min(1.0, pos / total)) if total else 0
-            t.itemconfigure(id_barra, text="█" * k + "░" * (n - k) if fim - larg > x else "")
+            t.itemconfigure(id_barra, text="█" * k + "░" * (n - k))
             t.itemconfigure(id_tempo, text="..." if atual and self.tocador.preparando else tempo(total - pos if atual else pos or total))
         self._guardar_tempo(m, pintar)
 
     def _rodape_texto(self, W: int, y: int, h: int) -> None:
         p, c, cor, m = self._p, self.caixa, self.c, y + h // 2
-        x = self._palavra(p(12), m, "[-]", lambda: self._velocidade(-0.1), "devagar") + p(6)
-        self.tela.create_text(x, m, text=vezes(c.cfg["velocidade"]), font=self.f_mono, fill=cor["dica"], anchor="w")
-        x = self._palavra(x + self.f_mono.measure("1,3×") + p(6), m, "[+]", lambda: self._velocidade(0.1), "rapido") + p(14)
+        v = c.cfg["velocidade"]
+        x = self._palavra(p(12), m, "-0,1", lambda: self._velocidade(-0.1), "devagar", dica="Um pouco mais devagar") + p(8)
+        self.tela.create_text(x, m, text="[", font=self.f_mono, fill=cor["dica"], anchor="w")
+        valores, a = sorted({*visual.VELOCIDADES, v}), x + self.f_mono.measure("[")
+        zona = self.f_mono.measure("1,5×") * 5 + p(8) * 5   # sempre do mesmo tamanho: o "+0,1" não foge do mouse
+        for i, valor in enumerate(valores):
+            texto = vezes(valor)
+            meio = a + zona * (2 * i + 1) // (2 * len(valores)) - self.f_mono.measure(texto) // 2
+            self._palavra(meio, m, texto, lambda valor=valor: self._por_velocidade(valor), ("velocidade", valor), cor["realce"] if valor == v else cor["dica"])
+        self.tela.create_text(a + zona, m, text="]", font=self.f_mono, fill=cor["dica"], anchor="w")
+        x = self._palavra(a + zona + self.f_mono.measure("]") + p(8), m, "+0,1", lambda: self._velocidade(0.1), "rapido",
+                          dica="Um pouco mais rápido") + p(14)
         if c.sinal == "verde":
-            self._palavra(x, m, "[sequência: " + ("sim]" if c.cfg["sequencia"] else "não]"), self._sequencia, "sequencia")
+            self._palavra(x, m, "[seq:" + ("sim]" if c.cfg["sequencia"] else "não]"), self._sequencia, "sequencia", dica=self._dica_sequencia())
         n = self._para_todas()
         if n:
             self._palavra(W - p(12), m, f"[ouvir {n}]", lambda: self._mexer(c.tocar_todas), "todas", cor["realce"], "e")
@@ -596,21 +645,28 @@ class Balao:
         for nome, acao, dica in botoes:
             self._icone(x - p(36), p(6), x, h - p(6), nome, acao, nome, dica, pequeno=True)
             x -= p(36)
+        fim = self._saltos(m, x, p(31), h - p(3)) if m else x   # antes da dica: a deles também aparece no lugar do título
         dica = self._dicas[self._mouse_em][0] if self._com_dica() else ""
         if m is None:
             t.create_text(p(42), h // 2, text=self._cortar(dica or self.aviso or "Nenhuma mensagem agora.", self.f_texto, x - p(46)),
                           font=self.f_texto, fill=cor["dica"], anchor="w")
             return W, h
-        cheio = m.estado != "ouvida" or m is c.atual
+        atual = m is c.atual
+        cheio = m.estado != "ouvida" or atual
         em = self._botao(p(34), 0, p(84), h, lambda: self._mexer(lambda: c.play(m.id)), "play")
         self._bola_play(p(58), h // 2, p(20), m, cheio, em)
         outras = len([o for o in c.novas if o is not m])
         titulo = dica or self.aviso or (f"(+{outras}) " if outras else "") + self._titulo(m)
         t.create_text(p(88), p(22), text=self._cortar(titulo, self.f_forte, x - p(92)), font=self.f_forte,
                       fill=cor["amarelo"] if dica or self.aviso else cor["texto"], anchor="w")
-        id_tempo = t.create_text(x - p(4), p(47), text="", font=self.f_texto, fill=cor["dica"], anchor="e")
-        barra = self._linha_do_tempo(m, p(94), x - p(4) - self.f_texto.measure("0:00 / 00:00") - p(12), p(47), (p(34), h), cheio, p(5))
-        curto = lambda pos, total: tempo(pos) if m.estado == "parada" and m is not c.atual else self._texto_do_tempo(m, pos, total)  # noqa: E731
+        id_tempo = t.create_text(fim - p(4), p(47), text="", font=self.f_texto, fill=cor["dica"], anchor="e")
+
+        def curto(pos: float, total: float) -> str:
+            if atual:   # com os botões de voltar e avançar, sobra lugar só para o que falta
+                return "…" if self.tocador.preparando else tempo(total - pos)
+            return tempo(pos) if m.estado == "parada" else self._texto_do_tempo(m, pos, total)
+        fixo = max(self.f_texto.measure(curto(*self._agora_em(m))), self.f_texto.measure("00:00" if atual else "0:00 / 00:00"))
+        barra = self._linha_do_tempo(m, p(94), fim - p(4) - fixo - p(12), p(47), (p(34), h), cheio, p(5))
         self._guardar_tempo(m, lambda pos, total: (barra(pos, total), t.itemconfigure(id_tempo, text=curto(pos, total))))
         return W, h
 
@@ -634,6 +690,7 @@ class Balao:
             self._mouse_em, self._mouse_desde = chave, time.time()
 
     def _moveu(self, e) -> None:
+        self._mouse_andou = time.time()
         b = self._achar(e.x, e.y)
         self._passar_por(b[5] if b else "fundo")
         self.tela.configure(cursor="hand2" if b else "arrow")
@@ -758,8 +815,13 @@ class Balao:
         self._mudar(sequencia=not self.caixa.cfg["sequencia"])
 
     def _velocidade(self, d: float) -> None:
-        v = round(self.caixa.cfg["velocidade"] + d, 1)
-        self._mudar(velocidade=min(VELOCIDADE_MAX, max(VELOCIDADE_MIN, v)))
+        self._por_velocidade(visual.nova_velocidade(self.caixa.cfg["velocidade"], d))
+
+    def _por_velocidade(self, v: float) -> None:
+        """Vale na hora, até no que está tocando."""
+        self.mexeu_em = time.time()
+        if v != self.caixa.cfg["velocidade"]:
+            self._mudar(velocidade=v)
 
     def _tela(self, qual: str, **dados) -> None:
         self.mexeu_em = time.time()
@@ -852,6 +914,7 @@ def main() -> int:
     caixa = Caixa(tocador, vigia, historico=historico)
     telas = Telas(raiz, caixa, tocador, _registrar_erro)
     balao = telas.balao = Balao(raiz, caixa, tocador, telas)
+    caixa.segurar = lambda m: telas.mostrando(m.id) or balao.segurar()
     jsf.devolver_foco(frente)
     estado = {"vazio_desde": None, "erros": 0}
 
